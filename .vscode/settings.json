@@ -1,0 +1,8 @@
+{
+    "emmet.preferences": {
+
+    },
+    "files.associations": {
+    "*.gs": "javascript"
+  }
+}
