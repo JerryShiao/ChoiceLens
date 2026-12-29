@@ -1,16 +1,194 @@
+<!-- HTML5 文件宣告。 -->
 <!DOCTYPE html>
+<!-- 頁面根元素。 -->
 <html>
+  <!-- 頁面中繼資料與樣式。 -->
   <head>
+    <!-- 讓頁面內連結以頂層視窗開啟，避免卡在 HtmlService iframe。 -->
     <base target="_top">
+    <!-- 使用 UTF-8，確保繁體中文正常顯示。 -->
     <meta charset="utf-8">
+    <!-- 讓手機寬度能正確縮放。 -->
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- 瀏覽器分頁標題；實際標題也會由 doGet 再設一次。 -->
     <title>ChoiceLens</title>
+    <!-- Phase 2 除錯頁的最小樣式；正式 UI 會在 Phase 3 改用較完整的版面。 -->
     <style>
-      body { font-family: sans-serif; max-width: 640px; margin: 48px auto; padding: 0 16px; }
+      /* 頁面主體：置中、限制寬度、保留邊距。 */
+      body { font-family: sans-serif; max-width: 720px; margin: 48px auto; padding: 0 16px; line-height: 1.5; }
+      /* 按鈕間距與內距。 */
+      button { margin-right: 8px; margin-bottom: 8px; padding: 8px 12px; }
+      /* 結果區塊用等寬換行顯示 JSON。 */
+      pre { white-space: pre-wrap; background: #f6f6f6; padding: 12px; border-radius: 8px; }
+      /* 次要說明文字顏色。 */
+      .muted { color: #555; }
     </style>
   </head>
+  <!-- 頁面可見內容。 -->
   <body>
+    <!-- 產品名稱。 -->
     <h1>ChoiceLens</h1>
-    <p>Phase 1 環境已接通。下一階段才會做三層漏斗表單。</p>
+    <!-- 說明目前仍是 Phase 2 除錯頁，正式 UI 留到 Phase 3。 -->
+    <p>Phase 2 後端已接通。正式三層漏斗介面會在 Phase 3 完成。</p>
+    <!-- 隱私提醒：測試時也不要填真實個資。 -->
+    <p class="muted">請勿在測試資料中填寫真實姓名、公司名稱、身分證字號或詳細財務帳戶明細。</p>
+    <p>
+      <!-- 呼叫 generateGuidedMenu 的除錯按鈕。 -->
+      <button id="btnMenu" type="button">測試產生引導選單</button>
+      <!-- 必須先成功產生選單，才能送出分析。 -->
+      <button id="btnAnalyze" type="button" disabled>測試送出並分析</button>
+    </p>
+    <!-- 顯示目前狀態或錯誤訊息。 -->
+    <p id="status" class="muted">尚未呼叫後端。</p>
+    <!-- 顯示後端回傳 JSON；使用 textContent 避免 XSS。 -->
+    <pre id="output"></pre>
+    <script>
+      // 保存最近一次 generateGuidedMenu 的結果，供後續分析使用。
+      var lastSession = null;
+      // 防止按鈕連點造成重複呼叫 Gemini。
+      var busy = false;
+
+      /**
+       * 切換忙碌狀態，並更新狀態文字。
+       * @param {boolean} isBusy 是否正在呼叫後端
+       * @param {string} message 要顯示的狀態文字
+       */
+      function setBusy(isBusy, message) {
+        // 記錄目前是否忙碌。
+        busy = isBusy;
+        // 忙碌時停用「產生選單」按鈕。
+        document.getElementById("btnMenu").disabled = isBusy;
+        // 忙碌中，或還沒有 session，都不可按分析。
+        document.getElementById("btnAnalyze").disabled = isBusy || !lastSession;
+        // 用 textContent 更新狀態，避免把錯誤訊息當 HTML 插入。
+        document.getElementById("status").textContent = message;
+      }
+
+      /**
+       * 把後端回傳物件顯示成格式化 JSON。
+       * @param {Object} data 後端回傳資料
+       */
+      function showResult(data) {
+        // 使用 textContent，不走 innerHTML。
+        document.getElementById("output").textContent = JSON.stringify(data, null, 2);
+      }
+
+      /**
+       * 產生一組不含真實個資的範例 profile。
+       * @return {Object} 階段 0 測試資料
+       */
+      function sampleProfile() {
+        return {
+          // 範例領域。
+          domain: "職涯/轉職",
+          // 走 AB 類型，才能測到加權矩陣。
+          decisionState: "B",
+          // 不確定會由後端轉成較保守的單向門。
+          reversibility: "不確定",
+          // 範例兩難描述。
+          coreDilemma: "要留在現職求穩定，還是轉到新產業接受較高不確定性。"
+        };
+      }
+
+      // 綁定「測試產生引導選單」按鈕。
+      document.getElementById("btnMenu").addEventListener("click", function () {
+        /**
+         * 這個匿名函式是點擊處理器，不是後端入口。
+         */
+        // 若已在呼叫中，直接忽略這次點擊。
+        if (busy) return;
+        // 顯示與規格相符的等待文案。
+        setBusy(true, "正在根據你的困境挑選最適合的決策框架…");
+        // 非同步呼叫後端公開 API。
+        google.script.run
+          .withSuccessHandler(function (result) {
+            /**
+             * 後端 generateGuidedMenu 成功時執行。
+             * @param {Object} result sessionId 與動態選單
+             */
+            // 保存 session，讓第二顆按鈕可以送出分析。
+            lastSession = result;
+            // 解除忙碌，並提示可繼續測試。
+            setBusy(false, "已產生引導選單，可繼續測試分析。");
+            // 把完整結果顯示在頁面上。
+            showResult(result);
+          })
+          .withFailureHandler(function (error) {
+            /**
+             * 後端 generateGuidedMenu 失敗時執行。
+             * @param {Error} error 後端丟出的安全錯誤
+             */
+            // 失敗時保留已填資料；這裡是除錯頁，所以只更新狀態。
+            setBusy(false, error && error.message ? error.message : "AI 分析暫時忙碌中，請點擊重試");
+          })
+          // 只呼叫業務 API，不呼叫編輯器驗收入口。
+          .generateGuidedMenu(sampleProfile());
+      });
+
+      // 綁定「測試送出並分析」按鈕。
+      document.getElementById("btnAnalyze").addEventListener("click", function () {
+        /**
+         * 這個匿名函式是點擊處理器，不是後端入口。
+         */
+        // 沒有 session 或正在忙碌時不送出。
+        if (busy || !lastSession) return;
+        // 依題型自動填入測試答案。
+        var responses = {};
+        (lastSession.menu.questions || []).forEach(function (question) {
+          /**
+           * 依題型為這一題填入合法測試答案。
+           * @param {Object} question 動態引導題
+           */
+          // 量表題固定填 4。
+          if (question.type === "scale") responses[question.id] = 4;
+          // 單選題選第一個選項。
+          else if (question.type === "single_choice") responses[question.id] = (question.options && question.options[0]) || "";
+          // 短文字題填入測試句子。
+          else responses[question.id] = "希望兼顧成長與可回頭的試錯空間。";
+        });
+
+        // 顯示分析中的等待文案。
+        setBusy(true, "正在整合框架運算並產出分析報告…");
+        // 呼叫第二個公開 API。
+        google.script.run
+          .withSuccessHandler(function (result) {
+            /**
+             * 後端 submitAndAnalyze 成功時執行。
+             * @param {Object} result 框架、矩陣與報告
+             */
+            // 分析成功。
+            setBusy(false, "分析完成。");
+            // 顯示報告與矩陣結果。
+            showResult(result);
+          })
+          .withFailureHandler(function (error) {
+            /**
+             * 後端 submitAndAnalyze 失敗時執行。
+             * @param {Error} error 後端丟出的安全錯誤
+             */
+            // 失敗時提示可重試，不清空畫面上既有結果以外的使用者流程；此頁是除錯頁。
+            setBusy(false, error && error.message ? error.message : "AI 分析暫時忙碌中，請點擊重試");
+          })
+          // 只呼叫業務 API，不呼叫編輯器驗收入口。
+          .submitAndAnalyze(lastSession.sessionId, sampleProfile(), {
+            // 依題型自動產生的填答。
+            responses: responses,
+            matrix: {
+              // 選項 A 名稱。
+              optionA: "留在現職",
+              // 選項 B 名稱。
+              optionB: "轉到新產業",
+              criteria: [
+                // 三個評估維度，權重與分數都在 1～5。
+                { name: "成長性", weight: 5, scoreA: 2, scoreB: 5 },
+                { name: "穩定收入", weight: 4, scoreA: 5, scoreB: 2 },
+                { name: "學習曲線", weight: 3, scoreA: 2, scoreB: 4 }
+              ]
+            }
+          });
+      });
+    </script>
+    <!-- 結束頁面主體。 -->
   </body>
+  <!-- 結束 HTML 文件。 -->
 </html>
