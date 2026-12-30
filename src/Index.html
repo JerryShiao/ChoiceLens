@@ -37,6 +37,8 @@
       <button id="btnMenu" type="button">測試產生引導選單</button>
       <!-- 必須先成功產生選單，才能送出分析。 -->
       <button id="btnAnalyze" type="button" disabled>測試送出並分析</button>
+      <!-- 從 Web App 呼叫編輯器驗收入口，預期會被拒絕。 -->
+      <button id="btnGuard" type="button">驗證驗收入口會被拒絕</button>
     </p>
     <!-- 顯示目前狀態或錯誤訊息。 -->
     <p id="status" class="muted">尚未呼叫後端。</p>
@@ -60,6 +62,8 @@
         document.getElementById("btnMenu").disabled = isBusy;
         // 忙碌中，或還沒有 session，都不可按分析。
         document.getElementById("btnAnalyze").disabled = isBusy || !lastSession;
+        // 忙碌時停用拒絕測試按鈕。
+        document.getElementById("btnGuard").disabled = isBusy;
         // 用 textContent 更新狀態，避免把錯誤訊息當 HTML 插入。
         document.getElementById("status").textContent = message;
       }
@@ -186,6 +190,31 @@
               ]
             }
           });
+      });
+
+      // 綁定「驗證驗收入口會被拒絕」按鈕。
+      document.getElementById("btnGuard").addEventListener("click", function () {
+        // 呼叫中就忽略這次點擊。
+        if (busy) return;
+        // 來源檢查需要等待數秒。
+        setBusy(true, "正在確認 Web App 無法執行驗收函式…");
+        google.script.run
+          // 呼叫成功代表防護失效。
+          .withSuccessHandler(function () {
+            setBusy(false, "驗證失敗：Web App 竟然可以執行驗收函式。");
+          })
+          // 只有收到指定的拒絕訊息才算通過。
+          .withFailureHandler(function (error) {
+            var message = error && error.message ? String(error.message) : "";
+            // 訊息前可能帶有 Error: 前綴，所以用包含比對。
+            if (message.indexOf("此驗收函式僅能在 Apps Script 編輯器執行") !== -1) {
+              setBusy(false, "驗證通過：Web App 呼叫驗收函式已被拒絕。");
+            } else {
+              setBusy(false, "驗證失敗：收到非預期的錯誤 " + message);
+            }
+          })
+          // 選用影響最小的驗收入口；萬一防護失效也只會多一筆測試列。
+          .runTestWriteSessionRow();
       });
     </script>
     <!-- 結束頁面主體。 -->

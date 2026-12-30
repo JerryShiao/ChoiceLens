@@ -20,17 +20,30 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 - API 金鑰只放在指令碼屬性，不可寫進程式或提交到 GitHub。建議將 GitHub 儲存庫設為 private。
 - 寫入 Google Sheets 前會處理公式注入；Gemini 失敗時只回傳固定短訊息，不把原始 API body 丟給前端。
 - 新增 `script.processes` 權限後，第一次在編輯器執行驗收函式時需要重新授權。驗收函式會先等待約 2 秒查詢執行來源，這是為了拒絕 Web App 呼叫。若出現授權畫面，請同意新增的權限。
+- 來源檢查需要 Apps Script 綁定標準 Google Cloud 專案，並在該專案啟用 Apps Script API。
+- 只有同名執行紀錄恰好一筆、來源為編輯器且開始時間吻合時才放行，請勿同時執行同一個驗收函式。
 
 ## 編輯器驗收
 
 私有函式如 `setupSpreadsheet_` 不會出現在下拉選單。請改跑這些公開入口：
 
 1. `runSetupSpreadsheet`：建立或校正 `Sessions`、`Responses` 標題列，不會清空既有資料
-2. `runTestWriteSessionRow`：寫入一筆測試 Session
-3. `runTestCallGeminiJSON`：確認 Gemini 結構化輸出可用
-4. `runTestGenerateGuidedMenu`：確認框架路由與 Schema #1
-5. `runTestSubmitAndAnalyze`：確認加權矩陣、Schema #2 與 Responses 寫入
-6. `runEditorChecks`：依序執行以上全部步驟
+2. `runTestUnitChecks`：不呼叫 Gemini 的單元檢查；過程中的錯誤訊息是預期的測試情境
+3. `runTestWriteSessionRow`：寫入並讀回一筆測試 Session
+4. `runTestCallGeminiJSON`：確認 Gemini 結構化輸出可用
+5. `runTestGenerateGuidedMenu`：確認框架路由與 Schema #1
+6. `runTestNoDirection`：A 類型完整流程
+7. `runTestSubmitAndAnalyze`：B 類型完整流程，含加權矩陣
+8. `runTestFearOfFailure`：C 類型完整流程
+9. `runEditorChecks`：依序執行以上全部步驟，最後印出「全部驗收檢查通過」
+
+任何檢查失敗都會中止並顯示「檢查失敗：…」。`runEditorChecks` 約呼叫 Gemini 8 次；若超過 Apps Script 6 分鐘上限，請改為逐一執行。
+
+### 確認 Web App 無法執行驗收函式
+
+1. 在 Apps Script 編輯器選「部署 → 測試部署」，開啟 `/dev` 網址。
+2. 按「驗證驗收入口會被拒絕」。
+3. 畫面顯示「驗證通過：Web App 呼叫驗收函式已被拒絕。」即為通過。
 
 ## 公開 API
 
