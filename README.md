@@ -8,7 +8,7 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 2. 開啟 Apps Script API：https://script.google.com/home/usersettings
 3. `clasp login`
 4. 編輯 `src/` 後執行 `clasp push`
-5. 在 GAS「專案設定 → 指令碼屬性」設定 `GEMINI_API_KEY`、`GEMINI_MODEL`、`SPREADSHEET_ID`
+5. 在 GAS「專案設定 → 指令碼屬性」設定 `GEMINI_API_KEY`、`GEMINI_MODEL`、`SPREADSHEET_ID`。可選設定 `GEMINI_MODEL_FALLBACKS`（逗號分隔的備援模型）。未設時，主模型失敗會自動改打 `gemini-3.5-flash-lite`；若主模型已是它，則改打 `gemini-3.1-flash-lite`
 6. 若 `clasp push` 顯示 `Skipping push.`，代表 `appsscript.json` 有變更且目前終端無法跳出確認；此時改用 `clasp push --force`
 
 ## 資安約定
@@ -19,6 +19,7 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 - 開發階段 Web App 部署請維持「執行身分：我 / 誰可以存取：僅自己」。
 - API 金鑰只放在指令碼屬性，不可寫進程式或提交到 GitHub。建議將 GitHub 儲存庫設為 private。
 - 寫入 Google Sheets 前會處理公式注入；Gemini 失敗時只回傳固定短訊息，不把原始 API body 丟給前端。
+- Gemini 呼叫會依序使用主模型與備援模型。`429` 配額用盡或 `404` 模型不可用時立刻換下一個模型；`503` 過載或輸出不合格時先重試同一模型一次，仍失敗再換模型。金鑰或請求格式錯誤會立刻停止。成功時執行紀錄會寫出實際使用的模型名稱。
 - 新增 `script.processes` 權限後，第一次在編輯器執行驗收函式時需要重新授權。驗收函式會先等待約 2 秒查詢執行來源，這是為了拒絕 Web App 呼叫。若出現授權畫面，請同意新增的權限。
 - 來源檢查需要 Apps Script 綁定標準 Google Cloud 專案，並在該專案啟用 Apps Script API。
 - 只有同名執行紀錄恰好一筆、來源為編輯器且開始時間吻合時才放行，請勿同時執行同一個驗收函式。
@@ -37,7 +38,7 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 8. `runTestFearOfFailure`：C 類型完整流程
 9. `runEditorChecks`：依序執行以上全部步驟，最後印出「全部驗收檢查通過」
 
-任何檢查失敗都會中止並顯示「檢查失敗：…」。`runEditorChecks` 約呼叫 Gemini 8 次；若超過 Apps Script 6 分鐘上限，請改為逐一執行。
+任何檢查失敗都會中止並顯示「檢查失敗：…」。`runEditorChecks` 約呼叫 Gemini 8 次；若超過 Apps Script 6 分鐘上限，請改為逐一執行。主模型若是免費層配額較緊的模型（例如 `gemini-helium`），備援鏈是為了讓測試較不容易因 429 / 503 中斷；整條鏈仍會消耗各模型自己的配額。
 
 ### 確認 Web App 無法執行驗收函式
 
