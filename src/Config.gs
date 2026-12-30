@@ -12,6 +12,9 @@ var SAFE_INPUT_ERROR_ = "輸入資料不完整或格式不正確，請檢查後�
 /** Web App 呼叫編輯器驗收函式時，回給前端的固定拒絕訊息。 */
 var EDITOR_ONLY_ERROR_ = "此驗收函式僅能在 Apps Script 編輯器執行";
 
+/** Web App 呼叫清理函式時，回給前端的固定拒絕訊息。 */
+var CLEANUP_SOURCE_ERROR_ = "此清理函式僅能由時間觸發或 Apps Script 編輯器執行";
+
 /** 一般長文字欄位上限，例如核心兩難、題目、報告段落。 */
 var MAX_TEXT_LENGTH_ = 500;
 
@@ -236,6 +239,21 @@ var PROCESS_START_AFTER_MS_ = 10000;
 
 /** 報告中最小可行行動的固定數量。 */
 var MVA_COUNT_ = 3;
+
+/** 未完成 Session 的保留天數。 */
+var INCOMPLETE_RETENTION_DAYS_ = 3;
+
+/** 已完成 Session 與孤兒報告的保留天數。 */
+var COMPLETED_RETENTION_DAYS_ = 30;
+
+/** 一天的毫秒數，用於保留期限換算。 */
+var RETENTION_DAY_MS_ = 24 * 60 * 60 * 1000;
+
+/** 每日清理觸發要呼叫的公開函式名稱。 */
+var CLEANUP_TRIGGER_HANDLER_ = "runScheduledCleanup";
+
+/** 每日清理觸發的小時，使用專案時區 Asia/Taipei。 */
+var CLEANUP_TRIGGER_HOUR_ = 3;
 
 /** Sessions 工作表的標題列。 */
 var SESSION_HEADERS_ = [

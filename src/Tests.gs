@@ -77,6 +77,7 @@ function runTestFearOfFailure() {
 /**
  * 編輯器專用：依序執行全部驗收步驟。
  * 任何一項檢查失敗都會立即中止。
+ * 不包含清理測試與安裝觸發，避免全套驗收誤刪仍想保留的舊紀錄。
  */
 function runEditorChecks() {
   assertEditorOnly_("runEditorChecks"); // 只檢查一次來源。
@@ -92,11 +93,60 @@ function runEditorChecks() {
 }
 
 /**
+ * 每日時間觸發與編輯器手動清理的公開入口。
+ * 未完成列保留 3 天，完成列保留 30 天。
+ * @return {Object} 刪除統計
+ */
+function runScheduledCleanup() {
+  assertCleanupSource_("runScheduledCleanup"); // 只允許時間觸發或編輯器。
+  ensureSheetsReady_(); // 確認兩張工作表存在。
+  return withLock_(purgeExpiredRecords_); // 在鎖內刪除過期列。
+}
+
+/**
+ * 編輯器專用：安裝或重設每日清理觸發。
+ * 會先刪除同名舊觸發，避免重複執行。
+ */
+function runInstallCleanupTrigger() {
+  assertEditorOnly_("runInstallCleanupTrigger"); // 確認這次執行來自編輯器。
+  installCleanupTrigger_(); // 安裝每日清理觸發。
+}
+
+/**
+ * 編輯器專用：寫入過期與未過期測試列，執行清理後核對結果。
+ * 這會刪除試算表上所有已過期列，不只測試資料。
+ */
+function runTestCleanupExpiredRecords() {
+  assertEditorOnly_("runTestCleanupExpiredRecords"); // 確認這次執行來自編輯器。
+  testCleanupExpiredRecords_(); // 執行清理測試。
+}
+
+/**
  * 確認目前執行來自 Apps Script 編輯器。
  * 其他來源或無法確認時一律拒絕。
  * @param {string} functionName 目前被執行的公開驗收函式名稱
  */
 function assertEditorOnly_(functionName) {
+  assertAllowedProcess_(functionName, ["EDITOR"], EDITOR_ONLY_ERROR_); // 驗收入口只允許編輯器。
+}
+
+/**
+ * 確認清理函式來自時間觸發或編輯器。
+ * Web App 與其他來源一律拒絕。
+ * @param {string} functionName 目前被執行的公開清理函式名稱
+ */
+function assertCleanupSource_(functionName) {
+  assertAllowedProcess_(functionName, ["EDITOR", "TIME_DRIVEN"], CLEANUP_SOURCE_ERROR_); // 允許編輯器與每日觸發。
+}
+
+/**
+ * 確認目前執行來源屬於允許清單。
+ * 其他來源或無法確認時一律拒絕。
+ * @param {string} functionName 目前被執行的公開函式名稱
+ * @param {string[]} allowedTypes 允許的 processType
+ * @param {string} errorMessage 拒絕時對外顯示的固定訊息
+ */
+function assertAllowedProcess_(functionName, allowedTypes, errorMessage) {
   const startedAt = Date.now(); // 記錄本次執行開始的時間。
   let processes = []; // 查到的同名執行紀錄。
 
@@ -108,11 +158,11 @@ function assertEditorOnly_(functionName) {
     Logger.log("第 " + attempt + " 次尚未找到執行中的 process：" + functionName); // 留下重試紀錄。
   }
 
-  const reason = checkEditorProcess_(processes, startedAt); // 判斷是否符合放行條件。
+  const reason = checkAllowedProcess_(processes, startedAt, allowedTypes); // 判斷是否符合放行條件。
   // 有拒絕原因就中止。
   if (reason) {
     Logger.log("拒絕呼叫 " + functionName + "：" + reason); // 原因只寫進執行紀錄。
-    throw new Error(EDITOR_ONLY_ERROR_); // 對外只顯示固定拒絕訊息。
+    throw new Error(errorMessage); // 對外只顯示固定拒絕訊息。
   }
 }
 
@@ -123,10 +173,22 @@ function assertEditorOnly_(functionName) {
  * @return {string} 拒絕原因；空字串代表放行
  */
 function checkEditorProcess_(processes, startedAt) {
+  return checkAllowedProcess_(processes, startedAt, ["EDITOR"]); // 既有驗收仍只放行編輯器。
+}
+
+/**
+ * 判斷執行紀錄是否足以證明來自允許的來源。
+ * @param {Object[]} processes 同名且執行中的紀錄
+ * @param {number} startedAt 本次執行開始的毫秒時間
+ * @param {string[]} allowedTypes 允許的 processType
+ * @return {string} 拒絕原因；空字串代表放行
+ */
+function checkAllowedProcess_(processes, startedAt, allowedTypes) {
   if (!processes.length) return "找不到執行中的 process"; // 查不到就拒絕。
   if (processes.length > 1) return "同時有多筆同名執行，無法確認來源"; // 多筆同名紀錄無法分辨。
   const current = processes[0]; // 取出唯一的一筆。
-  if (current.processType !== "EDITOR") return "非編輯器來源 " + current.processType; // 只允許編輯器。
+  // 來源不在允許清單就拒絕。
+  if (allowedTypes.indexOf(current.processType) === -1) return "非允許來源 " + current.processType;
   const processStart = parseTimestamp_(current.startTime); // 把開始時間轉成毫秒。
   if (isNaN(processStart)) return "無法解析開始時間"; // 時間無法解析就拒絕。
   const offset = processStart - startedAt; // 紀錄時間與本次開始時間的差。
@@ -462,6 +524,90 @@ function testUnitChecks_() {
   assert_(checkEditorProcess_([{ processType: "WEBAPP", startTime: editor.startTime }], now), "Web App 來源拒絕");
   assert_(checkEditorProcess_([{ processType: "EXECUTION_API", startTime: editor.startTime }], now), "API 來源拒絕");
   assert_(checkEditorProcess_([editor], now + 120000), "時間不符拒絕");
+  assert_(checkEditorProcess_([{ processType: "TIME_DRIVEN", startTime: editor.startTime }], now), "驗收入口拒絕時間觸發來源");
+  assertEqual_(
+    checkAllowedProcess_([{ processType: "TIME_DRIVEN", startTime: editor.startTime }], now, ["EDITOR", "TIME_DRIVEN"]),
+    "",
+    "清理入口允許時間觸發來源",
+  );
+  assert_(
+    checkAllowedProcess_([{ processType: "WEBAPP", startTime: editor.startTime }], now, ["EDITOR", "TIME_DRIVEN"]),
+    "清理入口拒絕 Web App 來源",
+  );
+
+  // 保留期限判斷：不寫試算表。
+  const cleanupNow = new Date("2026-06-01T00:00:00Z"); // 固定目前時間，方便計算到期。
+  const daysAgo = function (days) {
+    return new Date(cleanupNow.getTime() - days * RETENTION_DAY_MS_); // 產生相對目前時間的過去時刻。
+  };
+  assertEqual_(
+    collectExpiredSessionIds_(
+      [{ sessionId: "keep-open", createdAt: daysAgo(2), stage: "CLASSIFIED" }],
+      [],
+      cleanupNow,
+    ),
+    [],
+    "未完成未滿 3 天保留",
+  );
+  assertEqual_(
+    collectExpiredSessionIds_(
+      [{ sessionId: "drop-open", createdAt: daysAgo(3), stage: "CLASSIFIED" }],
+      [],
+      cleanupNow,
+    ),
+    ["drop-open"],
+    "未完成滿 3 天刪除",
+  );
+  assertEqual_(
+    collectExpiredSessionIds_(
+      [{ sessionId: "keep-done", createdAt: daysAgo(40), stage: "COMPLETED" }],
+      [{ sessionId: "keep-done", completedAt: daysAgo(29) }],
+      cleanupNow,
+    ),
+    [],
+    "完成未滿 30 天保留",
+  );
+  assertEqual_(
+    collectExpiredSessionIds_(
+      [{ sessionId: "drop-done", createdAt: daysAgo(40), stage: "COMPLETED" }],
+      [{ sessionId: "drop-done", completedAt: daysAgo(30) }],
+      cleanupNow,
+    ),
+    ["drop-done"],
+    "完成滿 30 天刪除",
+  );
+  assertEqual_(
+    collectExpiredSessionIds_(
+      [{ sessionId: "half-done", createdAt: daysAgo(10), stage: "CLASSIFIED" }],
+      [{ sessionId: "half-done", completedAt: daysAgo(10) }],
+      cleanupNow,
+    ),
+    [],
+    "已有報告但狀態未更新時走 30 天規則",
+  );
+  assertEqual_(
+    collectExpiredSessionIds_(
+      [{ sessionId: "half-expired", createdAt: daysAgo(40), stage: "CLASSIFIED" }],
+      [{ sessionId: "half-expired", completedAt: daysAgo(30) }],
+      cleanupNow,
+    ),
+    ["half-expired"],
+    "已有報告且滿 30 天刪除",
+  );
+  assertEqual_(
+    collectExpiredSessionIds_([], [{ sessionId: "orphan-old", completedAt: daysAgo(30) }], cleanupNow),
+    ["orphan-old"],
+    "孤兒報告滿 30 天刪除",
+  );
+  assertEqual_(
+    collectExpiredSessionIds_(
+      [{ sessionId: "bad-time", createdAt: "not-a-date", stage: "CLASSIFIED" }],
+      [],
+      cleanupNow,
+    ),
+    [],
+    "時間無法解析時不刪",
+  );
 
   const count = passedChecks_ - before; // 本次通過數。
   Logger.log("單元檢查通過：" + count + " 項");
@@ -519,6 +665,96 @@ function testWriteSessionRow_() {
   const saved = findSession_(sessionId); // 讀回資料。
   assert_(saved && saved.stage === "CLASSIFIED", "測試列可讀回");
   Logger.log("已寫入測試 SessionId：" + sessionId);
+}
+
+/**
+ * 私有測試：寫入過期與未過期測試列，執行清理並核對結果。
+ * 會刪除試算表上所有已過期列。
+ */
+function testCleanupExpiredRecords_() {
+  ensureSheetsReady_(); // 確認工作表存在。
+  const now = new Date(); // 以目前時間回推測試列時間。
+  const daysAgo = function (days) {
+    return new Date(now.getTime() - days * RETENTION_DAY_MS_); // 產生過去時刻。
+  };
+  const keepOpenId = Utilities.getUuid(); // 未完成且未滿 3 天，應保留。
+  const dropOpenId = Utilities.getUuid(); // 未完成且滿 3 天，應刪除。
+  const keepDoneId = Utilities.getUuid(); // 完成且未滿 30 天，應保留。
+  const dropDoneId = Utilities.getUuid(); // 完成且滿 30 天，應刪除。
+  const leftoverIds = [keepOpenId, keepDoneId]; // 測試結束後要清掉的保留列。
+
+  Logger.log("清理測試會刪除試算表上所有已過期列，不只本次測試資料");
+
+  appendSessionRow_({
+    sessionId: keepOpenId,
+    createdAt: daysAgo(1),
+    stage: "CLASSIFIED",
+    decisionType: "AB_DILEMMA",
+    profileJson: JSON.stringify({ note: "cleanup keep open" }),
+    dynamicQuestionsJson: "",
+  });
+  appendSessionRow_({
+    sessionId: dropOpenId,
+    createdAt: daysAgo(4),
+    stage: "CLASSIFIED",
+    decisionType: "AB_DILEMMA",
+    profileJson: JSON.stringify({ note: "cleanup drop open" }),
+    dynamicQuestionsJson: "",
+  });
+  appendSessionRow_({
+    sessionId: keepDoneId,
+    createdAt: daysAgo(10),
+    stage: "COMPLETED",
+    decisionType: "AB_DILEMMA",
+    profileJson: JSON.stringify({ note: "cleanup keep done" }),
+    dynamicQuestionsJson: "",
+  });
+  appendResponseRow_({
+    sessionId: keepDoneId,
+    completedAt: daysAgo(10),
+    frameworksUsed: "加權決策矩陣,TOWS",
+    matrixScoresJson: "",
+    answersJson: JSON.stringify({ note: "cleanup keep done" }),
+    reportJson: JSON.stringify({ note: "cleanup keep done" }),
+  });
+  appendSessionRow_({
+    sessionId: dropDoneId,
+    createdAt: daysAgo(40),
+    stage: "COMPLETED",
+    decisionType: "AB_DILEMMA",
+    profileJson: JSON.stringify({ note: "cleanup drop done" }),
+    dynamicQuestionsJson: "",
+  });
+  appendResponseRow_({
+    sessionId: dropDoneId,
+    completedAt: daysAgo(31),
+    frameworksUsed: "加權決策矩陣,TOWS",
+    matrixScoresJson: "",
+    answersJson: JSON.stringify({ note: "cleanup drop done" }),
+    reportJson: JSON.stringify({ note: "cleanup drop done" }),
+  });
+  SpreadsheetApp.flush(); // 先把測試列寫回試算表。
+
+  withLock_(purgeExpiredRecords_); // 執行與每日觸發相同的清理。
+
+  assert_(!findSession_(dropOpenId), "過期未完成 Session 已刪除");
+  assert_(!hasResponse_(dropOpenId), "過期未完成列沒有殘留報告");
+  assert_(!findSession_(dropDoneId), "過期完成 Session 已刪除");
+  assert_(!hasResponse_(dropDoneId), "過期完成報告已刪除");
+  assert_(findSession_(keepOpenId), "未過期未完成 Session 仍保留");
+  assert_(findSession_(keepDoneId), "未過期完成 Session 仍保留");
+  assert_(hasResponse_(keepDoneId), "未過期完成報告仍保留");
+
+  // 清掉本次刻意保留的測試列，避免留下測試資料。
+  withLock_(function () {
+    const idSet = {}; // 待刪測試識別碼。
+    leftoverIds.forEach(function (sessionId) {
+      idSet[sessionId] = true; // 標記要刪的測試列。
+    });
+    deleteRowsBySessionIds_(getSheet_("Responses"), idSet); // 先刪測試報告。
+    deleteRowsBySessionIds_(getSheet_("Sessions"), idSet); // 再刪測試 Session。
+  });
+  Logger.log("清理測試通過");
 }
 
 /**
