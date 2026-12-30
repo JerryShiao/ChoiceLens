@@ -2,6 +2,18 @@
 
 Google Apps Script Web App + Google Sheets + Gemini API。
 
+後端依職責分成這些檔案，全部放在 `src/`：
+
+- `Code.gs`：`doGet`、`generateGuidedMenu`、`submitAndAnalyze`
+- `Config.gs`：常數、框架路由、Schema 與工作表標題
+- `Sheets.gs`：試算表讀寫、鎖與 Session 狀態
+- `Gemini.gs`：模型鏈、呼叫、重試，以及選單與報告清洗
+- `Validation.gs`：輸入驗證、矩陣計算、限流與對外錯誤
+- `Prompts.gs`：Gemini 提示詞
+- `Tests.gs`：編輯器驗收入口與自動檢查
+- `Index.html`：除錯頁；正式介面在 Phase 3 完成
+- `appsscript.json`：權限與 Web App 設定
+
 ## 本地開發
 
 1. 安裝 Node.js 22+ 與 `npm install -g @google/clasp`
@@ -26,7 +38,7 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 
 ## 編輯器驗收
 
-私有函式如 `setupSpreadsheet_` 不會出現在下拉選單。請改跑這些公開入口：
+私有函式如 `setupSpreadsheet_` 不會出現在下拉選單。Apps Script 編輯器的下拉選單只列出目前開啟檔案的函式，執行驗收前請先開啟 `Tests.gs`。請改跑這些公開入口：
 
 1. `runSetupSpreadsheet`：建立或校正 `Sessions`、`Responses` 標題列，不會清空既有資料
 2. `runTestUnitChecks`：不呼叫 Gemini 的單元檢查；過程中的錯誤訊息是預期的測試情境
