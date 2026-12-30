@@ -11,7 +11,9 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 - `Validation.gs`：輸入驗證、矩陣計算、限流與對外錯誤
 - `Prompts.gs`：Gemini 提示詞
 - `Tests.gs`：編輯器驗收入口與自動檢查
-- `Index.html`：除錯頁；正式介面在 Phase 3 完成
+- `Index.html`：三層漏斗單頁介面
+- `Stylesheet.html`：前端樣式片段
+- `JavaScript.html`：前端流程、草稿與報告渲染
 - `appsscript.json`：權限與 Web App 設定
 
 ## 本地開發
@@ -75,11 +77,16 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 
 之後可手動執行 `runScheduledCleanup`。若要確認 Web App 無法呼叫清理函式，可對測試部署呼叫 `runScheduledCleanup`，應收到拒絕訊息。
 
-### 確認 Web App 無法執行驗收函式
+## 使用 Web App
 
 1. 在 Apps Script 編輯器選「部署 → 測試部署」，開啟 `/dev` 網址。
-2. 按「驗證驗收入口會被拒絕」。
-3. 畫面顯示「驗證通過：Web App 呼叫驗收函式已被拒絕。」即為通過。
+2. 完成狀態分類、引導問題；若是 B 類型，再填兩個選項與 3 到 5 個評估維度。
+3. 送出後查看報告。B 類型會顯示加權總分圖。
+4. 填答會暫存在這個瀏覽器的 `localStorage`。重新整理可回到未完成階段；分析完成或按「重新開始」會清除草稿。
+
+### 確認 Web App 無法執行驗收函式
+
+正式頁不再放置除錯按鈕。若要重測，可在瀏覽器主控台執行 `google.script.run.withFailureHandler(function (error) { console.log(error.message); }).runTestWriteSessionRow();`，應看到「此驗收函式僅能在 Apps Script 編輯器執行」。
 
 ## 公開 API
 

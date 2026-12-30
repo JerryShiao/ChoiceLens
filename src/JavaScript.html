@@ -1,0 +1,710 @@
+<!-- 前端單頁流程：分類、引導、分析與報告。 -->
+<script>
+  // 草稿存在瀏覽器本機，重新整理後可以回到原階段。
+  var DRAFT_KEY = "choicelens.draft.v1";
+  // 與後端白名單一致的困境領域。
+  var DOMAINS = ["職涯/轉職", "感情/婚姻", "財務/投資", "居住/搬遷", "創業/副業", "其他"];
+  // 決策狀態選項。
+  var STATES = [
+    { value: "A", title: "A. 沒方向 / 迷茫", detail: "還不知道自己真正想要什麼。" },
+    { value: "B", title: "B. 有 A/B 選項卡關", detail: "已經有具體選項，但猶豫不決。" },
+    { value: "C", title: "C. 知道要做但怕失敗", detail: "內心有答案，卻一直拖延或擔心風險。" }
+  ];
+  // 不可逆程度選項，文字需能被後端辨識。
+  var DOORS = ["容易反悔（雙向門）", "很難回頭（單向門）", "不確定"];
+  // 目前流程狀態。
+  var state = emptyState();
+  // 呼叫後端期間避免重複送出。
+  var busy = false;
+  // 結果頁的 Chart.js 實例，重繪前先銷毀。
+  var scoreChart = null;
+
+  /**
+   * 建立空白流程狀態。
+   * @return {Object} 初始狀態
+   */
+  function emptyState() {
+    return {
+      stage: "profile", // 目前畫面：profile、questions 或 report。
+      profile: { domain: "", domainOther: "", decisionState: "", reversibility: "", coreDilemma: "" },
+      session: null, // generateGuidedMenu 的回傳值。
+      answers: {}, // 引導題填答。
+      matrix: emptyMatrix() // B 類型矩陣。
+    };
+  }
+
+  /**
+   * 建立預設三列的空白矩陣。
+   * @return {Object} 矩陣資料
+   */
+  function emptyMatrix() {
+    return {
+      optionA: "",
+      optionB: "",
+      criteria: [emptyCriterion(), emptyCriterion(), emptyCriterion()]
+    };
+  }
+
+  /**
+   * 建立一列預設分數的評估維度。
+   * @return {Object} 維度資料
+   */
+  function emptyCriterion() {
+    return { name: "", weight: 3, scoreA: 3, scoreB: 3 };
+  }
+
+  /**
+   * 取得頁面元素。
+   * @param {string} id 元素 ID
+   * @return {HTMLElement} 對應元素
+   */
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  /**
+   * 用文字更新元素內容，避免把後端字串當成 HTML。
+   * @param {HTMLElement} node 目標元素
+   * @param {string} text 要顯示的文字
+   */
+  function setText(node, text) {
+    node.textContent = text == null ? "" : String(text);
+  }
+
+  /**
+   * 更新狀態列。
+   * @param {string} message 狀態文字
+   * @param {boolean=} isError 是否為錯誤
+   */
+  function setStatus(message, isError) {
+    var status = $("status");
+    setText(status, message);
+    status.className = isError ? "status error" : "status";
+  }
+
+  /**
+   * 切換忙碌狀態並停用主要按鈕。
+   * @param {boolean} isBusy 是否正在呼叫後端
+   * @param {string} message 狀態文字
+   */
+  function setBusy(isBusy, message) {
+    busy = isBusy;
+    $("btnMenu").disabled = isBusy;
+    $("btnAnalyze").disabled = isBusy;
+    $("btnAddCriterion").disabled = isBusy;
+    $("btnRemoveCriterion").disabled = isBusy;
+    $("btnRestartFromQuestions").disabled = isBusy;
+    $("btnRestartFromReport").disabled = isBusy;
+    setStatus(message, false);
+  }
+
+  /**
+   * 顯示指定階段，並更新進度列。
+   * @param {string} stage 階段名稱
+   */
+  function showStage(stage) {
+    state.stage = stage;
+    $("stageProfile").classList.toggle("hidden", stage !== "profile");
+    $("stageQuestions").classList.toggle("hidden", stage !== "questions");
+    $("stageReport").classList.toggle("hidden", stage !== "report");
+    var items = document.querySelectorAll(".steps li");
+    for (var i = 0; i < items.length; i++) {
+      items[i].classList.toggle("active", items[i].getAttribute("data-step") === stage);
+    }
+  }
+
+  /**
+   * 把目前狀態寫進 localStorage。
+   */
+  function saveDraft() {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        stage: state.stage,
+        profile: state.profile,
+        session: state.session,
+        answers: state.answers,
+        matrix: state.matrix
+      }));
+    } catch (err) {
+      // 無痕模式或容量不足時略過，不中斷填答。
+    }
+  }
+
+  /**
+   * 讀回草稿；格式不對就丟棄。
+   * @return {Object|null} 草稿內容
+   */
+  function loadDraft() {
+    try {
+      var raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) return null;
+      var draft = JSON.parse(raw);
+      if (!draft || typeof draft !== "object") return null;
+      return draft;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /**
+   * 清除草稿與報告圖表。
+   */
+  function clearDraft() {
+    try { localStorage.removeItem(DRAFT_KEY); } catch (err) {}
+  }
+
+  /**
+   * 建立單選選項。
+   * @param {string} name 同一組選項的 name
+   * @param {string} value 選項值
+   * @param {string} title 主文字
+   * @param {string=} detail 補充說明
+   * @return {HTMLElement} 選項元素
+   */
+  function choiceLabel(name, value, title, detail) {
+    var label = document.createElement("label");
+    label.className = "choice";
+    var input = document.createElement("input");
+    input.type = "radio";
+    input.name = name;
+    input.value = value;
+    var text = document.createElement("span");
+    setText(text, title);
+    if (detail) {
+      var small = document.createElement("small");
+      setText(small, detail);
+      text.appendChild(small);
+    }
+    label.appendChild(input);
+    label.appendChild(text);
+    return label;
+  }
+
+  /**
+   * 渲染階段 0 的固定選項。
+   */
+  function renderProfileChoices() {
+    var domainBox = $("domainOptions");
+    var stateBox = $("stateOptions");
+    var doorBox = $("doorOptions");
+    domainBox.textContent = "";
+    stateBox.textContent = "";
+    doorBox.textContent = "";
+    DOMAINS.forEach(function (domain) {
+      domainBox.appendChild(choiceLabel("domain", domain, domain));
+    });
+    STATES.forEach(function (item) {
+      stateBox.appendChild(choiceLabel("decisionState", item.value, item.title, item.detail));
+    });
+    DOORS.forEach(function (door) {
+      doorBox.appendChild(choiceLabel("reversibility", door, door));
+    });
+  }
+
+  /**
+   * 把狀態寫回階段 0 表單。
+   */
+  function fillProfileForm() {
+    setRadio("domain", state.profile.domain);
+    setRadio("decisionState", state.profile.decisionState);
+    setRadio("reversibility", state.profile.reversibility);
+    $("domainOther").value = state.profile.domainOther || "";
+    $("coreDilemma").value = state.profile.coreDilemma || "";
+    toggleDomainOther();
+  }
+
+  /**
+   * 勾選指定的單選值。
+   * @param {string} name 欄位名稱
+   * @param {string} value 目標值
+   */
+  function setRadio(name, value) {
+    var nodes = document.querySelectorAll('input[name="' + name + '"]');
+    for (var i = 0; i < nodes.length; i++) nodes[i].checked = nodes[i].value === value;
+  }
+
+  /**
+   * 讀取單選值。
+   * @param {string} name 欄位名稱
+   * @return {string} 目前選取值
+   */
+  function readRadio(name) {
+    var checked = document.querySelector('input[name="' + name + '"]:checked');
+    return checked ? checked.value : "";
+  }
+
+  /**
+   * 依是否選擇「其他」顯示補充欄位。
+   */
+  function toggleDomainOther() {
+    $("domainOtherWrap").classList.toggle("hidden", readRadio("domain") !== "其他");
+  }
+
+  /**
+   * 從表單收集階段 0 資料。
+   * @return {Object} profile
+   */
+  function readProfile() {
+    return {
+      domain: readRadio("domain"),
+      domainOther: $("domainOther").value.trim(),
+      decisionState: readRadio("decisionState"),
+      reversibility: readRadio("reversibility"),
+      coreDilemma: $("coreDilemma").value.trim()
+    };
+  }
+
+  /**
+   * 做與後端相同的階段 0 檢查。
+   * @param {Object} profile 表單資料
+   * @return {string} 錯誤訊息；通過時回傳空字串
+   */
+  function validateProfile(profile) {
+    if (DOMAINS.indexOf(profile.domain) === -1) return "請選擇有效的困境領域";
+    if (profile.domain === "其他" && !profile.domainOther) return "請簡述其他困境領域";
+    if (!profile.decisionState) return "請選擇目前決策狀態";
+    if (!profile.reversibility) return "請選擇決定的不可逆程度";
+    if (profile.coreDilemma.length < 8) return "請用至少 8 個字簡述目前的兩難情境";
+    if (profile.coreDilemma.length > 500 || profile.domainOther.length > 80) return "輸入資料不完整或格式不正確，請檢查後再試";
+    return "";
+  }
+
+  /**
+   * 判斷目前 session 是否為 B 類型。
+   * @return {boolean} 是否需要矩陣
+   */
+  function isMatrixFlow() {
+    return !!(state.session && state.session.decisionType === "AB_DILEMMA");
+  }
+
+  /**
+   * 渲染動態引導題。
+   */
+  function renderQuestions() {
+    var menu = state.session && state.session.menu ? state.session.menu : { questions: [] };
+    setText($("menuIntro"), menu.introMessage || "請依直覺回答以下問題。");
+    setText($("menuFrameworks"), "本次套用框架：" + ((state.session && state.session.frameworks) || []).join("、"));
+    var list = $("questionList");
+    list.textContent = "";
+    (menu.questions || []).forEach(function (question, index) {
+      list.appendChild(renderQuestion(question, index));
+    });
+    $("matrixPanel").classList.toggle("hidden", !isMatrixFlow());
+    if (isMatrixFlow()) renderMatrix();
+  }
+
+  /**
+   * 依題型渲染單一題目。
+   * @param {Object} question 題目資料
+   * @param {number} index 題序
+   * @return {HTMLElement} 題目卡片
+   */
+  function renderQuestion(question, index) {
+    var card = document.createElement("article");
+    card.className = "question";
+    var title = document.createElement("h3");
+    setText(title, (index + 1) + ". " + question.question);
+    card.appendChild(title);
+    if (question.reasonHint) {
+      var hint = document.createElement("p");
+      hint.className = "hint";
+      setText(hint, question.reasonHint);
+      card.appendChild(hint);
+    }
+    if (question.type === "single_choice") {
+      (question.options || []).forEach(function (option) {
+        var label = choiceLabel(question.id, option, option);
+        var input = label.querySelector("input");
+        input.checked = state.answers[question.id] === option;
+        input.addEventListener("change", function () {
+          state.answers[question.id] = option;
+          saveDraft();
+        });
+        card.appendChild(label);
+      });
+    } else if (question.type === "scale") {
+      var scale = document.createElement("div");
+      scale.className = "scale";
+      for (var score = 1; score <= 5; score++) {
+        var scoreLabel = document.createElement("label");
+        var scoreInput = document.createElement("input");
+        scoreInput.type = "radio";
+        scoreInput.name = question.id;
+        scoreInput.value = String(score);
+        scoreInput.checked = Number(state.answers[question.id]) === score;
+        scoreInput.addEventListener("change", function (event) {
+          state.answers[question.id] = Number(event.target.value);
+          saveDraft();
+        });
+        scoreLabel.appendChild(scoreInput);
+        scoreLabel.appendChild(document.createTextNode(String(score)));
+        scale.appendChild(scoreLabel);
+      }
+      card.appendChild(scale);
+    } else {
+      var area = document.createElement("textarea");
+      area.rows = 3;
+      area.maxLength = 500;
+      area.value = state.answers[question.id] || "";
+      area.addEventListener("input", function () {
+        state.answers[question.id] = area.value;
+        saveDraft();
+      });
+      card.appendChild(area);
+    }
+    return card;
+  }
+
+  /**
+   * 渲染 B 類型矩陣。
+   */
+  function renderMatrix() {
+    $("optionA").value = state.matrix.optionA || "";
+    $("optionB").value = state.matrix.optionB || "";
+    var list = $("criteriaList");
+    list.textContent = "";
+    state.matrix.criteria.forEach(function (criterion, index) {
+      list.appendChild(renderCriterion(criterion, index));
+    });
+    $("btnAddCriterion").disabled = busy || state.matrix.criteria.length >= 5;
+    $("btnRemoveCriterion").disabled = busy || state.matrix.criteria.length <= 3;
+  }
+
+  /**
+   * 渲染一列評估維度。
+   * @param {Object} criterion 維度資料
+   * @param {number} index 列索引
+   * @return {HTMLElement} 維度卡片
+   */
+  function renderCriterion(criterion, index) {
+    var card = document.createElement("div");
+    card.className = "criterion";
+    var name = document.createElement("input");
+    name.type = "text";
+    name.maxLength = 80;
+    name.placeholder = "評估維度 " + (index + 1);
+    name.value = criterion.name || "";
+    name.addEventListener("input", function () {
+      state.matrix.criteria[index].name = name.value;
+      saveDraft();
+    });
+    card.appendChild(name);
+    card.appendChild(sliderRow("權重", criterion.weight, function (value) {
+      state.matrix.criteria[index].weight = value;
+      saveDraft();
+    }));
+    card.appendChild(sliderRow("A 分數", criterion.scoreA, function (value) {
+      state.matrix.criteria[index].scoreA = value;
+      saveDraft();
+    }));
+    card.appendChild(sliderRow("B 分數", criterion.scoreB, function (value) {
+      state.matrix.criteria[index].scoreB = value;
+      saveDraft();
+    }));
+    return card;
+  }
+
+  /**
+   * 建立 1 到 5 的滑桿列。
+   * @param {string} label 欄位名稱
+   * @param {number} value 目前分數
+   * @param {Function} onChange 變更時回呼
+   * @return {HTMLElement} 滑桿列
+   */
+  function sliderRow(label, value, onChange) {
+    var row = document.createElement("label");
+    row.className = "slider-row";
+    var caption = document.createElement("span");
+    setText(caption, label);
+    var input = document.createElement("input");
+    input.type = "range";
+    input.min = "1";
+    input.max = "5";
+    input.step = "1";
+    input.value = String(value || 3);
+    var output = document.createElement("strong");
+    setText(output, input.value);
+    input.addEventListener("input", function () {
+      setText(output, input.value);
+      onChange(Number(input.value));
+    });
+    row.appendChild(caption);
+    row.appendChild(input);
+    row.appendChild(output);
+    return row;
+  }
+
+  /**
+   * 從畫面讀回矩陣，避免只依賴記憶中的舊值。
+   * @return {Object} 矩陣資料
+   */
+  function readMatrix() {
+    state.matrix.optionA = $("optionA").value.trim();
+    state.matrix.optionB = $("optionB").value.trim();
+    return {
+      optionA: state.matrix.optionA,
+      optionB: state.matrix.optionB,
+      criteria: state.matrix.criteria.map(function (item) {
+        return {
+          name: String(item.name || "").trim(),
+          weight: Number(item.weight),
+          scoreA: Number(item.scoreA),
+          scoreB: Number(item.scoreB)
+        };
+      })
+    };
+  }
+
+  /**
+   * 檢查引導題與矩陣是否填完。
+   * @return {string} 錯誤訊息；通過時回傳空字串
+   */
+  function validateAnswers() {
+    var questions = (state.session && state.session.menu && state.session.menu.questions) || [];
+    for (var i = 0; i < questions.length; i++) {
+      var question = questions[i];
+      var value = state.answers[question.id];
+      if (value == null || String(value).trim() === "") return "請完成所有引導題後再送出";
+      if (question.type === "scale" && !(Number(value) >= 1 && Number(value) <= 5)) return "量表題請填 1 到 5 的整數";
+    }
+    if (!isMatrixFlow()) return "";
+    var matrix = readMatrix();
+    if (!matrix.optionA || !matrix.optionB) return "請填寫兩個具體選項名稱";
+    if (matrix.criteria.length < 3 || matrix.criteria.length > 5) return "評估維度需為 3 到 5 個";
+    for (var j = 0; j < matrix.criteria.length; j++) {
+      if (!matrix.criteria[j].name) return "請填寫每個評估維度的名稱";
+    }
+    return "";
+  }
+
+  /**
+   * 呼叫後端並統一處理成功與失敗。
+   * @param {string} loadingText 等待文案
+   * @param {Function} invoke 實際呼叫 google.script.run 的函式
+   */
+  function callBackend(loadingText, invoke) {
+    if (busy) return;
+    setBusy(true, loadingText);
+    var runner = google.script.run
+      .withSuccessHandler(function (result) {
+        setBusy(false, "完成。");
+        invoke.onSuccess(result);
+      })
+      .withFailureHandler(function (error) {
+        var message = error && error.message ? String(error.message) : "AI 分析暫時忙碌中，請點擊重試";
+        setBusy(false, message);
+        setStatus(message, true);
+      });
+    invoke.start(runner);
+  }
+
+  /**
+   * 送出階段 0，產生引導選單。
+   */
+  function submitProfile() {
+    var profile = readProfile();
+    var error = validateProfile(profile);
+    if (error) {
+      setStatus(error, true);
+      return;
+    }
+    state.profile = profile;
+    saveDraft();
+    callBackend("正在根據你的困境挑選最適合的決策框架…", {
+      start: function (runner) { runner.generateGuidedMenu(profile); },
+      onSuccess: function (result) {
+        state.session = result;
+        state.answers = {};
+        state.matrix = emptyMatrix();
+        showStage("questions");
+        renderQuestions();
+        saveDraft();
+        setStatus("請回答引導問題。填答會自動暫存在這個瀏覽器。", false);
+      }
+    });
+  }
+
+  /**
+   * 送出引導題與矩陣，產生報告。
+   */
+  function submitAnswers() {
+    var error = validateAnswers();
+    if (error) {
+      setStatus(error, true);
+      return;
+    }
+    var payload = { responses: state.answers };
+    if (isMatrixFlow()) payload.matrix = readMatrix();
+    saveDraft();
+    callBackend("正在整合框架運算並產出分析報告…", {
+      start: function (runner) {
+        runner.submitAndAnalyze(state.session.sessionId, state.profile, payload);
+      },
+      onSuccess: function (result) {
+        renderReport(result);
+        showStage("report");
+        clearDraft();
+        setStatus("分析完成。", false);
+      }
+    });
+  }
+
+  /**
+   * 清空容器後，用文字節點加入清單項目。
+   * @param {HTMLElement} list 清單元素
+   * @param {string[]} items 文字項目
+   */
+  function fillList(list, items) {
+    list.textContent = "";
+    (items || []).forEach(function (item) {
+      var li = document.createElement("li");
+      setText(li, item);
+      list.appendChild(li);
+    });
+  }
+
+  /**
+   * 渲染分析報告與可選圖表。
+   * @param {Object} result submitAndAnalyze 的回傳值
+   */
+  function renderReport(result) {
+    var report = result.report || {};
+    setText($("reportHeadline"), report.headline || "分析報告");
+    setText($("reportSummary"), report.summary || "");
+    var door = result.reversibility === "TWO_WAY" ? "雙向門，可以回頭" : "單向門，較難回頭";
+    setText($("reportMeta"), "套用框架：" + (result.frameworksUsed || []).join("、") + "　｜　" + door);
+    setText($("reportDoor"), (report.reversibilityAdvice && report.reversibilityAdvice.comment) || "");
+    var insights = $("reportInsights");
+    insights.textContent = "";
+    (report.frameworkInsights || []).forEach(function (item) {
+      var block = document.createElement("div");
+      block.className = "insight";
+      var title = document.createElement("strong");
+      setText(title, item.framework);
+      var body = document.createElement("p");
+      setText(body, item.insight);
+      block.appendChild(title);
+      block.appendChild(body);
+      insights.appendChild(block);
+    });
+    fillList($("reportBlindSpots"), report.blindSpots);
+    fillList($("reportAlternatives"), report.alternativeOptions);
+    fillList($("reportActions"), report.actionPlanMVA);
+    renderChart(result.matrixScores);
+  }
+
+  /**
+   * B 類型繪製 A/B 加權總分；其他類型隱藏圖表。
+   * @param {Object|null} scores 矩陣分數
+   */
+  function renderChart(scores) {
+    var card = $("chartCard");
+    if (!scores) {
+      card.classList.add("hidden");
+      return;
+    }
+    card.classList.remove("hidden");
+    var winner = scores.winner === "TIE" ? "兩邊平手" : "目前較高的是選項 " + scores.winner;
+    setText($("chartCaption"), scores.optionA + " " + scores.totalA + " 分，" + scores.optionB + " " + scores.totalB + " 分。" + winner + "。");
+    if (scoreChart) scoreChart.destroy();
+    if (!window.Chart) return;
+    scoreChart = new Chart($("scoreChart"), {
+      type: "bar",
+      data: {
+        labels: [scores.optionA, scores.optionB],
+        datasets: [{
+          label: "加權總分",
+          data: [scores.totalA, scores.totalB],
+          backgroundColor: ["#0f6e6b", "#c9842a"]
+        }]
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: { y: { beginAtZero: true } }
+      }
+    });
+  }
+
+  /**
+   * 回到階段 0，並清掉這次流程。
+   */
+  function restart() {
+    if (busy) return;
+    state = emptyState();
+    clearDraft();
+    fillProfileForm();
+    showStage("profile");
+    setStatus("請先完成目前的狀態分類。", false);
+  }
+
+  /**
+   * 若草稿完整，恢復到先前階段。
+   */
+  function restoreDraft() {
+    var draft = loadDraft();
+    if (!draft) return false;
+    state.profile = draft.profile || state.profile;
+    state.session = draft.session || null;
+    state.answers = draft.answers || {};
+    state.matrix = draft.matrix && draft.matrix.criteria ? draft.matrix : emptyMatrix();
+    fillProfileForm();
+    if (draft.stage === "questions" && state.session && state.session.menu) {
+      showStage("questions");
+      renderQuestions();
+      setStatus("已恢復上次未完成的填答。", false);
+      return true;
+    }
+    showStage("profile");
+    setStatus("已恢復上次填到一半的狀態分類。", false);
+    return true;
+  }
+
+  // 綁定階段 0 選項變更。
+  document.addEventListener("change", function (event) {
+    if (!event.target || !event.target.name) return;
+    if (event.target.name === "domain" || event.target.name === "decisionState" || event.target.name === "reversibility") {
+      state.profile = readProfile();
+      toggleDomainOther();
+      saveDraft();
+    }
+  });
+  $("domainOther").addEventListener("input", function () {
+    state.profile = readProfile();
+    saveDraft();
+  });
+  $("coreDilemma").addEventListener("input", function () {
+    state.profile = readProfile();
+    saveDraft();
+  });
+  $("optionA").addEventListener("input", function () {
+    state.matrix.optionA = $("optionA").value;
+    saveDraft();
+  });
+  $("optionB").addEventListener("input", function () {
+    state.matrix.optionB = $("optionB").value;
+    saveDraft();
+  });
+  $("btnMenu").addEventListener("click", submitProfile);
+  $("btnAnalyze").addEventListener("click", submitAnswers);
+  $("btnRestartFromQuestions").addEventListener("click", restart);
+  $("btnRestartFromReport").addEventListener("click", restart);
+  $("btnAddCriterion").addEventListener("click", function () {
+    if (state.matrix.criteria.length >= 5) return;
+    state.matrix.criteria.push(emptyCriterion());
+    renderMatrix();
+    saveDraft();
+  });
+  $("btnRemoveCriterion").addEventListener("click", function () {
+    if (state.matrix.criteria.length <= 3) return;
+    state.matrix.criteria.pop();
+    renderMatrix();
+    saveDraft();
+  });
+
+  // 啟動時先畫出固定選項，再嘗試恢復草稿。
+  renderProfileChoices();
+  if (!restoreDraft()) {
+    showStage("profile");
+  }
+</script>

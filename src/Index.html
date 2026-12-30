@@ -1,8 +1,8 @@
 <!-- HTML5 文件宣告。 -->
 <!DOCTYPE html>
-<!-- 頁面根元素。 -->
-<html>
-  <!-- 頁面中繼資料與樣式。 -->
+<!-- 頁面根元素，預設語言為繁體中文。 -->
+<html lang="zh-Hant">
+  <!-- 頁面中繼資料、外部圖表庫與樣式片段。 -->
   <head>
     <!-- 讓頁面內連結以頂層視窗開啟，避免卡在 HtmlService iframe。 -->
     <base target="_top">
@@ -12,212 +12,172 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <!-- 瀏覽器分頁標題；實際標題也會由 doGet 再設一次。 -->
     <title>ChoiceLens</title>
-    <!-- Phase 2 除錯頁的最小樣式；正式 UI 會在 Phase 3 改用較完整的版面。 -->
-    <style>
-      /* 頁面主體：置中、限制寬度、保留邊距。 */
-      body { font-family: sans-serif; max-width: 720px; margin: 48px auto; padding: 0 16px; line-height: 1.5; }
-      /* 按鈕間距與內距。 */
-      button { margin-right: 8px; margin-bottom: 8px; padding: 8px 12px; }
-      /* 結果區塊用等寬換行顯示 JSON。 */
-      pre { white-space: pre-wrap; background: #f6f6f6; padding: 12px; border-radius: 8px; }
-      /* 次要說明文字顏色。 */
-      .muted { color: #555; }
-    </style>
+    <!-- 固定版本的 Chart.js，供 B 類型結果頁繪製加權總分。 -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+    <!-- 引入本機樣式片段。 -->
+    <?!= include_('Stylesheet'); ?>
   </head>
   <!-- 頁面可見內容。 -->
   <body>
-    <!-- 產品名稱。 -->
-    <h1>ChoiceLens</h1>
-    <!-- 說明目前仍是 Phase 2 除錯頁，正式 UI 留到 Phase 3。 -->
-    <p>Phase 2 後端已接通。正式三層漏斗介面會在 Phase 3 完成。</p>
-    <!-- 隱私提醒：測試時也不要填真實個資。 -->
-    <p class="muted">請勿在測試資料中填寫真實姓名、公司名稱、身分證字號或詳細財務帳戶明細。</p>
-    <p>
-      <!-- 呼叫 generateGuidedMenu 的除錯按鈕。 -->
-      <button id="btnMenu" type="button">測試產生引導選單</button>
-      <!-- 必須先成功產生選單，才能送出分析。 -->
-      <button id="btnAnalyze" type="button" disabled>測試送出並分析</button>
-      <!-- 從 Web App 呼叫編輯器驗收入口，預期會被拒絕。 -->
-      <button id="btnGuard" type="button">驗證驗收入口會被拒絕</button>
-    </p>
-    <!-- 顯示目前狀態或錯誤訊息。 -->
-    <p id="status" class="muted">尚未呼叫後端。</p>
-    <!-- 顯示後端回傳 JSON；使用 textContent 避免 XSS。 -->
-    <pre id="output"></pre>
-    <script>
-      // 保存最近一次 generateGuidedMenu 的結果，供後續分析使用。
-      var lastSession = null;
-      // 防止按鈕連點造成重複呼叫 Gemini。
-      var busy = false;
+    <!-- 主要內容容器，限制寬度並置中。 -->
+    <div class="app">
+      <!-- 頁首：產品名稱與一句說明。 -->
+      <header class="hero">
+        <!-- 產品名稱。 -->
+        <p class="eyebrow">ChoiceLens</p>
+        <!-- 主標題。 -->
+        <h1>把卡住的決定，整理成下一步</h1>
+        <!-- 流程說明。 -->
+        <p class="lede">先判斷你卡在哪一種決定，再回答幾道針對這個情境的問題，最後得到可執行的分析。</p>
+      </header>
 
-      /**
-       * 切換忙碌狀態，並更新狀態文字。
-       * @param {boolean} isBusy 是否正在呼叫後端
-       * @param {string} message 要顯示的狀態文字
-       */
-      function setBusy(isBusy, message) {
-        // 記錄目前是否忙碌。
-        busy = isBusy;
-        // 忙碌時停用「產生選單」按鈕。
-        document.getElementById("btnMenu").disabled = isBusy;
-        // 忙碌中，或還沒有 session，都不可按分析。
-        document.getElementById("btnAnalyze").disabled = isBusy || !lastSession;
-        // 忙碌時停用拒絕測試按鈕。
-        document.getElementById("btnGuard").disabled = isBusy;
-        // 用 textContent 更新狀態，避免把錯誤訊息當 HTML 插入。
-        document.getElementById("status").textContent = message;
-      }
+      <!-- 隱私提醒，所有階段都看得到。 -->
+      <p class="privacy">請勿填寫真實姓名、公司名稱、身分證字號或詳細財務帳戶明細。</p>
 
-      /**
-       * 把後端回傳物件顯示成格式化 JSON。
-       * @param {Object} data 後端回傳資料
-       */
-      function showResult(data) {
-        // 使用 textContent，不走 innerHTML。
-        document.getElementById("output").textContent = JSON.stringify(data, null, 2);
-      }
+      <!-- 三層漏斗進度。 -->
+      <ol class="steps" aria-label="分析進度">
+        <!-- 階段 0。 -->
+        <li data-step="profile">1. 釐清狀態</li>
+        <!-- 階段 1。 -->
+        <li data-step="questions">2. 引導提問</li>
+        <!-- 階段 2。 -->
+        <li data-step="report">3. 分析報告</li>
+      </ol>
 
-      /**
-       * 產生一組不含真實個資的範例 profile。
-       * @return {Object} 階段 0 測試資料
-       */
-      function sampleProfile() {
-        return {
-          // 範例領域。
-          domain: "職涯/轉職",
-          // 走 AB 類型，才能測到加權矩陣。
-          decisionState: "B",
-          // 不確定會由後端轉成較保守的單向門。
-          reversibility: "不確定",
-          // 範例兩難描述。
-          coreDilemma: "要留在現職求穩定，還是轉到新產業接受較高不確定性。"
-        };
-      }
+      <!-- 狀態與錯誤訊息，使用文字寫入。 -->
+      <p id="status" class="status" role="status">請先完成目前的狀態分類。</p>
 
-      // 綁定「測試產生引導選單」按鈕。
-      document.getElementById("btnMenu").addEventListener("click", function () {
-        /**
-         * 這個匿名函式是點擊處理器，不是後端入口。
-         */
-        // 若已在呼叫中，直接忽略這次點擊。
-        if (busy) return;
-        // 顯示與規格相符的等待文案。
-        setBusy(true, "正在根據你的困境挑選最適合的決策框架…");
-        // 非同步呼叫後端公開 API。
-        google.script.run
-          .withSuccessHandler(function (result) {
-            /**
-             * 後端 generateGuidedMenu 成功時執行。
-             * @param {Object} result sessionId 與動態選單
-             */
-            // 保存 session，讓第二顆按鈕可以送出分析。
-            lastSession = result;
-            // 解除忙碌，並提示可繼續測試。
-            setBusy(false, "已產生引導選單，可繼續測試分析。");
-            // 把完整結果顯示在頁面上。
-            showResult(result);
-          })
-          .withFailureHandler(function (error) {
-            /**
-             * 後端 generateGuidedMenu 失敗時執行。
-             * @param {Error} error 後端丟出的安全錯誤
-             */
-            // 失敗時保留已填資料；這裡是除錯頁，所以只更新狀態。
-            setBusy(false, error && error.message ? error.message : "AI 分析暫時忙碌中，請點擊重試");
-          })
-          // 只呼叫業務 API，不呼叫編輯器驗收入口。
-          .generateGuidedMenu(sampleProfile());
-      });
+      <!-- 階段 0：狀態分類表單。 -->
+      <section id="stageProfile" class="panel">
+        <!-- 區塊標題。 -->
+        <h2>目前遇到的困境</h2>
+        <!-- 困境領域。 -->
+        <fieldset>
+          <!-- 欄位名稱。 -->
+          <legend>困境領域</legend>
+          <!-- 選項由腳本依白名單產生。 -->
+          <div id="domainOptions" class="choice-grid"></div>
+        </fieldset>
+        <!-- 只有選擇「其他」時顯示。 -->
+        <label id="domainOtherWrap" class="field hidden">
+          <!-- 補充說明標籤。 -->
+          <span>請簡述其他困境領域</span>
+          <!-- 短文字輸入，長度上限與後端一致。 -->
+          <input id="domainOther" type="text" maxlength="80" autocomplete="off">
+        </label>
+        <!-- 決策狀態。 -->
+        <fieldset>
+          <!-- 欄位名稱。 -->
+          <legend>目前決策狀態</legend>
+          <!-- 選項由腳本產生。 -->
+          <div id="stateOptions" class="stack"></div>
+        </fieldset>
+        <!-- 不可逆程度。 -->
+        <fieldset>
+          <!-- 欄位名稱。 -->
+          <legend>這個決定有多難回頭</legend>
+          <!-- 選項由腳本產生。 -->
+          <div id="doorOptions" class="stack"></div>
+        </fieldset>
+        <!-- 核心兩難。 -->
+        <label class="field">
+          <!-- 欄位標籤。 -->
+          <span>用幾句話說明目前最卡住的地方</span>
+          <!-- 至少 8 字、最多 500 字，與後端一致。 -->
+          <textarea id="coreDilemma" rows="4" maxlength="500"></textarea>
+        </label>
+        <!-- 送出階段 0。 -->
+        <button id="btnMenu" type="button" class="primary">產生引導問題</button>
+      </section>
 
-      // 綁定「測試送出並分析」按鈕。
-      document.getElementById("btnAnalyze").addEventListener("click", function () {
-        /**
-         * 這個匿名函式是點擊處理器，不是後端入口。
-         */
-        // 沒有 session 或正在忙碌時不送出。
-        if (busy || !lastSession) return;
-        // 依題型自動填入測試答案。
-        var responses = {};
-        (lastSession.menu.questions || []).forEach(function (question) {
-          /**
-           * 依題型為這一題填入合法測試答案。
-           * @param {Object} question 動態引導題
-           */
-          // 量表題固定填 4。
-          if (question.type === "scale") responses[question.id] = 4;
-          // 單選題選第一個選項。
-          else if (question.type === "single_choice") responses[question.id] = (question.options && question.options[0]) || "";
-          // 短文字題填入測試句子。
-          else responses[question.id] = "希望兼顧成長與可回頭的試錯空間。";
-        });
+      <!-- 階段 1：動態引導題，必要時加上 B 類型矩陣。 -->
+      <section id="stageQuestions" class="panel hidden">
+        <!-- 區塊標題。 -->
+        <h2>針對這個情境的引導問題</h2>
+        <!-- 後端回傳的開場說明。 -->
+        <p id="menuIntro" class="lede"></p>
+        <!-- 系統套用的框架，只顯示名稱。 -->
+        <p id="menuFrameworks" class="meta"></p>
+        <!-- 題目容器，由腳本依題型渲染。 -->
+        <div id="questionList" class="stack"></div>
+        <!-- B 類型才顯示的加權矩陣。 -->
+        <div id="matrixPanel" class="matrix hidden">
+          <!-- 矩陣標題。 -->
+          <h3>比較兩個選項</h3>
+          <!-- 矩陣說明。 -->
+          <p class="lede">請寫下兩個具體選項，並用 1 到 5 分為 3 到 5 個評估維度設定權重與分數。</p>
+          <!-- 兩個選項名稱。 -->
+          <div class="two-col">
+            <!-- 選項 A。 -->
+            <label class="field">
+              <span>選項 A</span>
+              <input id="optionA" type="text" maxlength="80" autocomplete="off">
+            </label>
+            <!-- 選項 B。 -->
+            <label class="field">
+              <span>選項 B</span>
+              <input id="optionB" type="text" maxlength="80" autocomplete="off">
+            </label>
+          </div>
+          <!-- 評估維度列，由腳本產生。 -->
+          <div id="criteriaList" class="stack"></div>
+          <!-- 增減維度。 -->
+          <div class="row-actions">
+            <button id="btnAddCriterion" type="button">新增評估維度</button>
+            <button id="btnRemoveCriterion" type="button">移除最後一個維度</button>
+          </div>
+        </div>
+        <!-- 送出分析，或回到階段 0 重新開始。 -->
+        <div class="row-actions">
+          <button id="btnAnalyze" type="button" class="primary">送出並產生報告</button>
+          <button id="btnRestartFromQuestions" type="button">重新開始</button>
+        </div>
+      </section>
 
-        // 顯示分析中的等待文案。
-        setBusy(true, "正在整合框架運算並產出分析報告…");
-        // 呼叫第二個公開 API。
-        google.script.run
-          .withSuccessHandler(function (result) {
-            /**
-             * 後端 submitAndAnalyze 成功時執行。
-             * @param {Object} result 框架、矩陣與報告
-             */
-            // 分析成功。
-            setBusy(false, "分析完成。");
-            // 顯示報告與矩陣結果。
-            showResult(result);
-          })
-          .withFailureHandler(function (error) {
-            /**
-             * 後端 submitAndAnalyze 失敗時執行。
-             * @param {Error} error 後端丟出的安全錯誤
-             */
-            // 失敗時提示可重試，不清空畫面上既有結果以外的使用者流程；此頁是除錯頁。
-            setBusy(false, error && error.message ? error.message : "AI 分析暫時忙碌中，請點擊重試");
-          })
-          // 只呼叫業務 API，不呼叫編輯器驗收入口。
-          .submitAndAnalyze(lastSession.sessionId, sampleProfile(), {
-            // 依題型自動產生的填答。
-            responses: responses,
-            matrix: {
-              // 選項 A 名稱。
-              optionA: "留在現職",
-              // 選項 B 名稱。
-              optionB: "轉到新產業",
-              criteria: [
-                // 三個評估維度，權重與分數都在 1～5。
-                { name: "成長性", weight: 5, scoreA: 2, scoreB: 5 },
-                { name: "穩定收入", weight: 4, scoreA: 5, scoreB: 2 },
-                { name: "學習曲線", weight: 3, scoreA: 2, scoreB: 4 }
-              ]
-            }
-          });
-      });
-
-      // 綁定「驗證驗收入口會被拒絕」按鈕。
-      document.getElementById("btnGuard").addEventListener("click", function () {
-        // 呼叫中就忽略這次點擊。
-        if (busy) return;
-        // 來源檢查需要等待數秒。
-        setBusy(true, "正在確認 Web App 無法執行驗收函式…");
-        google.script.run
-          // 呼叫成功代表防護失效。
-          .withSuccessHandler(function () {
-            setBusy(false, "驗證失敗：Web App 竟然可以執行驗收函式。");
-          })
-          // 只有收到指定的拒絕訊息才算通過。
-          .withFailureHandler(function (error) {
-            var message = error && error.message ? String(error.message) : "";
-            // 訊息前可能帶有 Error: 前綴，所以用包含比對。
-            if (message.indexOf("此驗收函式僅能在 Apps Script 編輯器執行") !== -1) {
-              setBusy(false, "驗證通過：Web App 呼叫驗收函式已被拒絕。");
-            } else {
-              setBusy(false, "驗證失敗：收到非預期的錯誤 " + message);
-            }
-          })
-          // 選用影響最小的驗收入口；萬一防護失效也只會多一筆測試列。
-          .runTestWriteSessionRow();
-      });
-    </script>
-    <!-- 結束頁面主體。 -->
+      <!-- 階段 2：分析報告。 -->
+      <section id="stageReport" class="panel hidden">
+        <!-- 一句話總結。 -->
+        <h2 id="reportHeadline"></h2>
+        <!-- 門型與框架摘要。 -->
+        <p id="reportMeta" class="meta"></p>
+        <!-- 完整摘要。 -->
+        <p id="reportSummary" class="summary"></p>
+        <!-- 門型說明。 -->
+        <article class="card">
+          <h3>這個決定能不能回頭</h3>
+          <p id="reportDoor"></p>
+        </article>
+        <!-- B 類型才顯示的圖表。 -->
+        <article id="chartCard" class="card hidden">
+          <h3>加權比較</h3>
+          <p id="chartCaption" class="meta"></p>
+          <canvas id="scoreChart" height="180"></canvas>
+        </article>
+        <!-- 框架洞察。 -->
+        <article class="card">
+          <h3>框架洞察</h3>
+          <div id="reportInsights" class="stack"></div>
+        </article>
+        <!-- 盲點。 -->
+        <article class="card">
+          <h3>可能忽略的地方</h3>
+          <ul id="reportBlindSpots"></ul>
+        </article>
+        <!-- 替代方案。 -->
+        <article class="card">
+          <h3>其他可行路徑</h3>
+          <ul id="reportAlternatives"></ul>
+        </article>
+        <!-- 最小可行行動。 -->
+        <article class="card">
+          <h3>未來 7 到 30 天可以先做的事</h3>
+          <ol id="reportActions" class="actions"></ol>
+        </article>
+        <!-- 開始新的評估。 -->
+        <button id="btnRestartFromReport" type="button" class="primary">開始新的評估</button>
+      </section>
+    </div>
+    <!-- 引入前端腳本片段。 -->
+    <?!= include_('JavaScript'); ?>
   </body>
-  <!-- 結束 HTML 文件。 -->
 </html>

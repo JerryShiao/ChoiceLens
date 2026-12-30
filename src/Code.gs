@@ -9,16 +9,33 @@
 
 /**
  * Web App 進入點。
- * 回傳 Index.html，並禁止被任意網站以 iframe 嵌入。
+ * 以樣板輸出 Index.html，讓頁面能引入樣式與腳本片段。
  * @return {HtmlOutput} 前端頁面
  */
 function doGet() {
-  // 從專案內的 Index.html 建立頁面輸出。
-  return HtmlService.createHtmlOutputFromFile("Index")
+  // 用樣板引擎處理 Index.html 裡的引入標記。
+  return HtmlService.createTemplateFromFile("Index")
+    // 執行樣板，組成完整 HTML。
+    .evaluate()
     // 設定瀏覽器分頁標題。
     .setTitle("ChoiceLens")
     // 使用預設 X-Frame-Options，降低點擊劫持風險。
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+}
+
+/**
+ * 讀取 HTML 片段內容，供 Index.html 樣板引入。
+ * 名稱以底線結尾，前端 google.script.run 無法呼叫。
+ * @param {string} filename 不含副檔名的 HTML 檔名
+ * @return {string} 片段原始內容
+ */
+function include_(filename) {
+  // 只允許已知片段，避免樣板被用來讀取其他檔案。
+  if (filename !== "Stylesheet" && filename !== "JavaScript") {
+    throw new Error("不支援的頁面片段");
+  }
+  // 回傳片段內容，交給樣板直接輸出。
+  return HtmlService.createHtmlOutputFromFile(filename).getContent();
 }
 
 /**
