@@ -12,12 +12,33 @@
   ];
   // 不可逆程度選項，文字需能被後端辨識。
   var DOORS = ["容易反悔（雙向門）", "很難回頭（單向門）", "不確定"];
+  // 各決策類型對應的固定框架，與後端路由一致。
+  var FRAMEWORKS_BY_STATE = {
+    A: ["10-10-10", "奧德賽計畫", "價值觀排序"],
+    B: ["加權決策矩陣", "TOWS"],
+    C: ["單雙向門", "事前驗屍法", "WOOP"]
+  };
+  // 框架優勢寫在前端，不另外呼叫模型。
+  var FRAMEWORK_ADVANTAGES = {
+    "10-10-10": "用 10 分鐘、10 個月、10 年三個時間尺度檢查情緒與後果。",
+    "奧德賽計畫": "同時描繪多條可行人生路徑，避免只剩一個想像。",
+    "價值觀排序": "先排出核心價值，再判斷哪個選擇真正符合你在意的事。",
+    "加權決策矩陣": "依你填的權重與分數由系統計算，比較結果不靠口頭感覺。",
+    "TOWS": "同時看內部條件與外部機會、威脅，找出可搭配的做法。",
+    "單雙向門": "先判斷能不能回頭，再決定要快速試錯或深度評估。",
+    "事前驗屍法": "先假設已經失敗，找出目前還沒看見的風險。",
+    "WOOP": "把願望、結果、阻礙與計畫寫成可以執行的步驟。"
+  };
   // 目前流程狀態。
   var state = emptyState();
   // 呼叫後端期間避免重複送出。
   var busy = false;
+  // 估計進度的計時器。
+  var progressTimer = null;
   // 結果頁的 Chart.js 實例，重繪前先銷毀。
   var scoreChart = null;
+  var rowChart = null;
+  var scaleChart = null;
 
   /**
    * 建立空白流程狀態。
@@ -29,7 +50,8 @@
       profile: { domain: "", domainOther: "", decisionState: "", reversibility: "", coreDilemma: "" },
       session: null, // generateGuidedMenu 的回傳值。
       answers: {}, // 引導題填答。
-      matrix: emptyMatrix() // B 類型矩陣。
+      matrix: emptyMatrix(), // B 類型矩陣。
+      deepThinking: false // 是否勾選強化思考。
     };
   }
 
@@ -83,19 +105,81 @@
   }
 
   /**
-   * 切換忙碌狀態並停用主要按鈕。
+   * 停用或恢復頁面上的輸入與按鈕。
+   * @param {boolean} locked 是否鎖定
+   */
+  function setInputsLocked(locked) {
+    var nodes = document.querySelectorAll("input, textarea, select, button");
+    for (var i = 0; i < nodes.length; i++) nodes[i].disabled = locked;
+    // 解鎖後，矩陣增減按鈕仍要依目前列數決定能不能按。
+    if (!locked && isMatrixFlow() && state.stage === "questions") {
+      $("btnAddCriterion").disabled = state.matrix.criteria.length >= 5;
+      $("btnRemoveCriterion").disabled = state.matrix.criteria.length <= 3;
+    }
+  }
+
+  /**
+   * 更新估計進度畫面。
+   * @param {number} percent 0 到 100 的估計值
+   */
+  function setProgress(percent) {
+    var safe = Math.max(0, Math.min(100, Math.round(percent)));
+    $("loadingBar").style.width = safe + "%";
+    setText($("loadingPercent"), safe + "%");
+  }
+
+  /**
+   * 依等待時間推進估計進度，最高停在 90%。
+   * @param {number} expectedMs 這次預估等待毫秒數
+   */
+  function startProgress(expectedMs) {
+    var started = Date.now();
+    setProgress(4);
+    if (progressTimer) clearInterval(progressTimer);
+    progressTimer = setInterval(function () {
+      var elapsed = Date.now() - started;
+      // 用漸近曲線推進，避免進度在真正完成前就到 100%。
+      var ratio = 1 - Math.exp(-elapsed / Math.max(expectedMs, 1));
+      setProgress(Math.min(90, 4 + ratio * 86));
+    }, 200);
+  }
+
+  /**
+   * 停止估計進度。
+   * @param {boolean} finished 是否已成功完成
+   */
+  function stopProgress(finished) {
+    if (progressTimer) {
+      clearInterval(progressTimer);
+      progressTimer = null;
+    }
+    if (finished) setProgress(100);
+  }
+
+  /**
+   * 顯示或隱藏載入層。
+   * @param {boolean} visible 是否顯示
+   * @param {string=} step 目前步驟文字
+   */
+  function setLoadingVisible(visible, step) {
+    $("loadingOverlay").classList.toggle("hidden", !visible);
+    document.body.classList.toggle("busy", visible);
+    if (step) setText($("loadingStep"), step);
+  }
+
+  /**
+   * 切換忙碌狀態：顯示載入層，並停用所有輸入。
    * @param {boolean} isBusy 是否正在呼叫後端
    * @param {string} message 狀態文字
+   * @param {number=} expectedMs 估計等待毫秒數
    */
-  function setBusy(isBusy, message) {
+  function setBusy(isBusy, message, expectedMs) {
     busy = isBusy;
-    $("btnMenu").disabled = isBusy;
-    $("btnAnalyze").disabled = isBusy;
-    $("btnAddCriterion").disabled = isBusy;
-    $("btnRemoveCriterion").disabled = isBusy;
-    $("btnRestartFromQuestions").disabled = isBusy;
-    $("btnRestartFromReport").disabled = isBusy;
+    setInputsLocked(isBusy);
+    setLoadingVisible(isBusy, message);
     setStatus(message, false);
+    if (isBusy) startProgress(expectedMs || 18000);
+    else stopProgress(false);
   }
 
   /**
@@ -123,7 +207,8 @@
         profile: state.profile,
         session: state.session,
         answers: state.answers,
-        matrix: state.matrix
+        matrix: state.matrix,
+        deepThinking: state.deepThinking === true
       }));
     } catch (err) {
       // 無痕模式或容量不足時略過，不中斷填答。
@@ -202,6 +287,34 @@
   }
 
   /**
+   * 依框架名稱畫出優勢卡片。
+   * @param {HTMLElement} box 容器
+   * @param {string[]} frameworks 框架名稱
+   */
+  function renderFrameworkCards(box, frameworks) {
+    box.textContent = "";
+    (frameworks || []).forEach(function (name) {
+      var card = document.createElement("article");
+      card.className = "framework-card";
+      var title = document.createElement("strong");
+      setText(title, name);
+      var body = document.createElement("p");
+      setText(body, FRAMEWORK_ADVANTAGES[name] || "這個框架會依系統指定的方式分析本次困境。");
+      card.appendChild(title);
+      card.appendChild(body);
+      box.appendChild(card);
+    });
+  }
+
+  /**
+   * 依目前選擇的決策狀態，預覽將套用的框架。
+   */
+  function renderProfileFrameworks() {
+    var frameworks = FRAMEWORKS_BY_STATE[state.profile.decisionState] || [];
+    renderFrameworkCards($("profileFrameworks"), frameworks);
+  }
+
+  /**
    * 把狀態寫回階段 0 表單。
    */
   function fillProfileForm() {
@@ -210,7 +323,9 @@
     setRadio("reversibility", state.profile.reversibility);
     $("domainOther").value = state.profile.domainOther || "";
     $("coreDilemma").value = state.profile.coreDilemma || "";
+    $("deepThinking").checked = state.deepThinking === true;
     toggleDomainOther();
+    renderProfileFrameworks();
   }
 
   /**
@@ -282,8 +397,11 @@
    */
   function renderQuestions() {
     var menu = state.session && state.session.menu ? state.session.menu : { questions: [] };
+    var frameworks = (state.session && state.session.frameworks) || [];
     setText($("menuIntro"), menu.introMessage || "請依直覺回答以下問題。");
-    setText($("menuFrameworks"), "本次套用框架：" + ((state.session && state.session.frameworks) || []).join("、"));
+    setText($("menuFrameworks"), "本次套用框架：" + frameworks.join("、") + "。這些框架由系統指定，不是自由對話。");
+    renderFrameworkCards($("questionFrameworks"), frameworks);
+    $("deepThinking").checked = state.deepThinking === true;
     var list = $("questionList");
     list.textContent = "";
     (menu.questions || []).forEach(function (question, index) {
@@ -480,13 +598,15 @@
   /**
    * 呼叫後端並統一處理成功與失敗。
    * @param {string} loadingText 等待文案
-   * @param {Function} invoke 實際呼叫 google.script.run 的函式
+   * @param {Object} invoke 實際呼叫 google.script.run 的函式
+   * @param {number=} expectedMs 估計等待毫秒數
    */
-  function callBackend(loadingText, invoke) {
+  function callBackend(loadingText, invoke, expectedMs) {
     if (busy) return;
-    setBusy(true, loadingText);
+    setBusy(true, loadingText, expectedMs);
     var runner = google.script.run
       .withSuccessHandler(function (result) {
+        stopProgress(true);
         setBusy(false, "完成。");
         invoke.onSuccess(result);
       })
@@ -521,7 +641,7 @@
         saveDraft();
         setStatus("請回答引導問題。填答會自動暫存在這個瀏覽器。", false);
       }
-    });
+    }, 16000);
   }
 
   /**
@@ -535,10 +655,16 @@
     }
     var payload = { responses: state.answers };
     if (isMatrixFlow()) payload.matrix = readMatrix();
+    // 只傳送布林值；後端也只接受嚴格的 true。
+    var deepThinking = $("deepThinking").checked === true;
+    state.deepThinking = deepThinking;
     saveDraft();
-    callBackend("正在整合框架運算並產出分析報告…", {
+    var loadingText = deepThinking
+      ? "正在以強化思考產出分析報告，這次會花比較久…"
+      : "正在整合框架運算並產出分析報告…";
+    callBackend(loadingText, {
       start: function (runner) {
-        runner.submitAndAnalyze(state.session.sessionId, state.profile, payload);
+        runner.submitAndAnalyze(state.session.sessionId, state.profile, payload, deepThinking);
       },
       onSuccess: function (result) {
         renderReport(result);
@@ -546,58 +672,98 @@
         clearDraft();
         setStatus("分析完成。", false);
       }
-    });
+    }, deepThinking ? 42000 : 20000);
   }
 
   /**
-   * 清空容器後，用文字節點加入清單項目。
-   * @param {HTMLElement} list 清單元素
+   * 把文字清單改成短卡片。
+   * @param {HTMLElement} box 容器
    * @param {string[]} items 文字項目
+   * @param {boolean=} numbered 是否加上序號
    */
-  function fillList(list, items) {
-    list.textContent = "";
-    (items || []).forEach(function (item) {
-      var li = document.createElement("li");
-      setText(li, item);
-      list.appendChild(li);
+  function fillCards(box, items, numbered) {
+    box.textContent = "";
+    (items || []).forEach(function (item, index) {
+      var card = document.createElement("article");
+      card.className = "mini-card";
+      var body = document.createElement("p");
+      if (numbered) {
+        var mark = document.createElement("span");
+        mark.className = "index";
+        setText(mark, (index + 1) + ". ");
+        body.appendChild(mark);
+      }
+      body.appendChild(document.createTextNode(item == null ? "" : String(item)));
+      card.appendChild(body);
+      box.appendChild(card);
     });
   }
 
   /**
-   * 渲染分析報告與可選圖表。
+   * 銷毀既有圖表，避免重繪時疊圖。
+   */
+  function destroyCharts() {
+    if (scoreChart) { scoreChart.destroy(); scoreChart = null; }
+    if (rowChart) { rowChart.destroy(); rowChart = null; }
+    if (scaleChart) { scaleChart.destroy(); scaleChart = null; }
+  }
+
+  /**
+   * 渲染分析報告、門型標記與真實資料圖表。
    * @param {Object} result submitAndAnalyze 的回傳值
    */
   function renderReport(result) {
     var report = result.report || {};
+    var frameworks = result.frameworksUsed || [];
+    setText($("reportMethod"), "本次不是自由對話，而是依上述框架完成的結構化分析。");
     setText($("reportHeadline"), report.headline || "分析報告");
     setText($("reportSummary"), report.summary || "");
-    var door = result.reversibility === "TWO_WAY" ? "雙向門，可以回頭" : "單向門，較難回頭";
-    setText($("reportMeta"), "套用框架：" + (result.frameworksUsed || []).join("、") + "　｜　" + door);
+    var twoWay = result.reversibility === "TWO_WAY";
+    var door = twoWay ? "雙向門，可以回頭" : "單向門，較難回頭";
+    setText($("reportMeta"), "套用框架：" + frameworks.join("、") + "　｜　" + door);
+    renderFrameworkCards($("reportFrameworks"), frameworks);
+    var badge = $("doorBadge");
+    setText(badge, twoWay ? "雙向門" : "單向門");
+    badge.className = twoWay ? "door-badge two-way" : "door-badge one-way";
     setText($("reportDoor"), (report.reversibilityAdvice && report.reversibilityAdvice.comment) || "");
     var insights = $("reportInsights");
     insights.textContent = "";
     (report.frameworkInsights || []).forEach(function (item) {
-      var block = document.createElement("div");
-      block.className = "insight";
+      var card = document.createElement("article");
+      card.className = "mini-card";
       var title = document.createElement("strong");
       setText(title, item.framework);
+      var advantage = document.createElement("small");
+      setText(advantage, FRAMEWORK_ADVANTAGES[item.framework] || "");
       var body = document.createElement("p");
       setText(body, item.insight);
-      block.appendChild(title);
-      block.appendChild(body);
-      insights.appendChild(block);
+      card.appendChild(title);
+      card.appendChild(advantage);
+      card.appendChild(body);
+      insights.appendChild(card);
     });
-    fillList($("reportBlindSpots"), report.blindSpots);
-    fillList($("reportAlternatives"), report.alternativeOptions);
-    fillList($("reportActions"), report.actionPlanMVA);
-    renderChart(result.matrixScores);
+    fillCards($("reportBlindSpots"), report.blindSpots);
+    fillCards($("reportAlternatives"), report.alternativeOptions);
+    fillCards($("reportActions"), report.actionPlanMVA, true);
+    renderCharts(result.matrixScores);
+  }
+
+  /**
+   * 依真實資料繪製總分、維度與量表圖。
+   * @param {Object|null} scores 矩陣分數
+   */
+  function renderCharts(scores) {
+    destroyCharts();
+    renderTotalChart(scores);
+    renderRowChart(scores);
+    renderScaleChart();
   }
 
   /**
    * B 類型繪製 A/B 加權總分；其他類型隱藏圖表。
    * @param {Object|null} scores 矩陣分數
    */
-  function renderChart(scores) {
+  function renderTotalChart(scores) {
     var card = $("chartCard");
     if (!scores) {
       card.classList.add("hidden");
@@ -606,7 +772,6 @@
     card.classList.remove("hidden");
     var winner = scores.winner === "TIE" ? "兩邊平手" : "目前較高的是選項 " + scores.winner;
     setText($("chartCaption"), scores.optionA + " " + scores.totalA + " 分，" + scores.optionB + " " + scores.totalB + " 分。" + winner + "。");
-    if (scoreChart) scoreChart.destroy();
     if (!window.Chart) return;
     scoreChart = new Chart($("scoreChart"), {
       type: "bar",
@@ -627,12 +792,90 @@
   }
 
   /**
+   * B 類型繪製各維度的 A/B 分組分數。
+   * @param {Object|null} scores 矩陣分數
+   */
+  function renderRowChart(scores) {
+    var card = $("rowChartCard");
+    var rows = scores && scores.rows ? scores.rows : [];
+    if (!rows.length) {
+      card.classList.add("hidden");
+      return;
+    }
+    card.classList.remove("hidden");
+    if (!window.Chart) return;
+    rowChart = new Chart($("rowChart"), {
+      type: "bar",
+      data: {
+        labels: rows.map(function (row) { return row.name; }),
+        datasets: [
+          {
+            label: scores.optionA,
+            data: rows.map(function (row) { return row.weightedA; }),
+            backgroundColor: "#0f6e6b"
+          },
+          {
+            label: scores.optionB,
+            data: rows.map(function (row) { return row.weightedB; }),
+            backgroundColor: "#c9842a"
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        scales: { y: { beginAtZero: true } }
+      }
+    });
+  }
+
+  /**
+   * 若引導題有量表，就畫出使用者自己填的分數。
+   */
+  function renderScaleChart() {
+    var card = $("scaleChartCard");
+    var questions = (state.session && state.session.menu && state.session.menu.questions) || [];
+    var labels = [];
+    var values = [];
+    questions.forEach(function (question) {
+      if (question.type !== "scale") return;
+      var score = Number(state.answers[question.id]);
+      if (!(score >= 1 && score <= 5)) return;
+      labels.push(question.question);
+      values.push(score);
+    });
+    if (!labels.length) {
+      card.classList.add("hidden");
+      return;
+    }
+    card.classList.remove("hidden");
+    if (!window.Chart) return;
+    scaleChart = new Chart($("scaleChart"), {
+      type: "bar",
+      data: {
+        labels: labels,
+        datasets: [{
+          label: "你的分數",
+          data: values,
+          backgroundColor: "#0f6e6b"
+        }]
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: { x: { beginAtZero: true, max: 5, ticks: { stepSize: 1 } } }
+      }
+    });
+  }
+
+  /**
    * 回到階段 0，並清掉這次流程。
    */
   function restart() {
     if (busy) return;
     state = emptyState();
     clearDraft();
+    destroyCharts();
     fillProfileForm();
     showStage("profile");
     setStatus("請先完成目前的狀態分類。", false);
@@ -648,6 +891,7 @@
     state.session = draft.session || null;
     state.answers = draft.answers || {};
     state.matrix = draft.matrix && draft.matrix.criteria ? draft.matrix : emptyMatrix();
+    state.deepThinking = draft.deepThinking === true;
     fillProfileForm();
     if (draft.stage === "questions" && state.session && state.session.menu) {
       showStage("questions");
@@ -666,6 +910,7 @@
     if (event.target.name === "domain" || event.target.name === "decisionState" || event.target.name === "reversibility") {
       state.profile = readProfile();
       toggleDomainOther();
+      renderProfileFrameworks();
       saveDraft();
     }
   });
@@ -685,18 +930,22 @@
     state.matrix.optionB = $("optionB").value;
     saveDraft();
   });
+  $("deepThinking").addEventListener("change", function () {
+    state.deepThinking = $("deepThinking").checked === true;
+    saveDraft();
+  });
   $("btnMenu").addEventListener("click", submitProfile);
   $("btnAnalyze").addEventListener("click", submitAnswers);
   $("btnRestartFromQuestions").addEventListener("click", restart);
   $("btnRestartFromReport").addEventListener("click", restart);
   $("btnAddCriterion").addEventListener("click", function () {
-    if (state.matrix.criteria.length >= 5) return;
+    if (busy || state.matrix.criteria.length >= 5) return;
     state.matrix.criteria.push(emptyCriterion());
     renderMatrix();
     saveDraft();
   });
   $("btnRemoveCriterion").addEventListener("click", function () {
-    if (state.matrix.criteria.length <= 3) return;
+    if (busy || state.matrix.criteria.length <= 3) return;
     state.matrix.criteria.pop();
     renderMatrix();
     saveDraft();
@@ -706,5 +955,6 @@
   renderProfileChoices();
   if (!restoreDraft()) {
     showStage("profile");
+    renderProfileFrameworks();
   }
 </script>

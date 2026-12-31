@@ -22,7 +22,7 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 2. 開啟 Apps Script API：https://script.google.com/home/usersettings
 3. `clasp login`
 4. 編輯 `src/` 後執行 `clasp push`
-5. 在 GAS「專案設定 → 指令碼屬性」設定 `GEMINI_API_KEY`、`GEMINI_MODEL`、`SPREADSHEET_ID`。可選設定 `GEMINI_MODEL_FALLBACKS`（逗號分隔的備援模型）。未設時，主模型失敗會自動改打 `gemini-3.5-flash-lite`；若主模型已是它，則改打 `gemini-3.1-flash-lite`
+5. 在 GAS「專案設定 → 指令碼屬性」設定 `GEMINI_API_KEY`、`GEMINI_MODEL`、`SPREADSHEET_ID`。建議把 `GEMINI_MODEL` 設成較快的 `gemini-3.5-flash-lite`。可選設定 `GEMINI_MODEL_FALLBACKS`（逗號分隔的備援模型）。未設時，主模型失敗會自動改打 `gemini-3.5-flash-lite`；若主模型已是它，則改打 `gemini-3.1-flash-lite`
 6. 若 `clasp push` 顯示 `Skipping push.`，代表 `appsscript.json` 有變更且目前終端無法跳出確認；此時改用 `clasp push --force`
 
 ## 資安約定
@@ -35,6 +35,7 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 - API 金鑰只放在指令碼屬性，不可寫進程式或提交到 GitHub。建議將 GitHub 儲存庫設為 private。
 - 寫入 Google Sheets 前會處理公式注入；Gemini 失敗時只回傳固定短訊息，不把原始 API body 丟給前端。
 - Gemini 呼叫會依序使用主模型與備援模型。`429` 配額用盡或 `404` 模型不可用時立刻換下一個模型；`503` 過載或輸出不合格時先重試同一模型一次，仍失敗再換模型。金鑰或請求格式錯誤會立刻停止。成功時執行紀錄會寫出實際使用的模型名稱。
+- 預設呼叫使用思考層級 `MINIMAL` 並限制輸出長度。若模型不接受思考層級，會改送不含該參數的請求。程式不會改寫你已設定的 `GEMINI_MODEL`；若要加快測試，請自行把該屬性改成 `gemini-3.5-flash-lite`。未勾選強化思考時，品質可能比更高階主模型低。
 - 新增 `script.processes` 或 `script.scriptapp` 權限後，第一次在編輯器執行驗收或安裝清理觸發時需要重新授權。驗收函式會先等待約 2 秒查詢執行來源，這是為了拒絕 Web App 呼叫。若出現授權畫面，請同意新增的權限。
 - 來源檢查需要 Apps Script 綁定標準 Google Cloud 專案，並在該專案啟用 Apps Script API。
 - 驗收函式只有在同名執行紀錄恰好一筆、來源為編輯器且開始時間吻合時才放行。`runScheduledCleanup` 另外允許 `TIME_DRIVEN`。請勿同時執行同一個受保護函式。
@@ -81,8 +82,9 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 
 1. 在 Apps Script 編輯器選「部署 → 測試部署」，開啟 `/dev` 網址。
 2. 完成狀態分類、引導問題；若是 B 類型，再填兩個選項與 3 到 5 個評估維度。
-3. 送出後查看報告。B 類型會顯示加權總分圖。
-4. 填答會暫存在這個瀏覽器的 `localStorage`。重新整理可回到未完成階段；分析完成或按「重新開始」會清除草稿。
+3. 若希望報告較深入，可在送出前勾選「強化思考」。這會拉長等待，且不保證品質一定提升。未勾選時走較快的預設路徑。引導問題固定走快速產生。
+4. 送出後查看報告。B 類型會顯示加權總分圖與各維度分數圖；若有量表題，也會顯示你自己填的分數。
+5. 填答會暫存在這個瀏覽器的 `localStorage`。重新整理可回到未完成階段；分析完成或按「重新開始」會清除草稿。載入期間會顯示估計進度，這不是模型的實際完成率。
 
 ### 確認 Web App 無法執行驗收函式
 
@@ -91,4 +93,4 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 ## 公開 API
 
 - `generateGuidedMenu(profile)`：寫入 Sessions，回傳 `sessionId` 與動態引導選單
-- `submitAndAnalyze(sessionId, profile, answers)`：執行框架運算並回傳 `{ frameworksUsed, matrixScores, reversibility, report }`
+- `submitAndAnalyze(sessionId, profile, answers, deepThinking)`：執行框架運算並回傳 `{ frameworksUsed, matrixScores, reversibility, report }`。`deepThinking` 只有嚴格的 `true` 才會讓報告改用較高思考層級

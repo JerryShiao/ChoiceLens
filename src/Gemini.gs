@@ -150,14 +150,45 @@ function logAndThrowSafeAiError_(detail, permanent, failureKind, httpCode) {
 }
 
 /**
+ * 組成這次 Gemini 呼叫的思考層級與輸出上限。
+ * 引導題永遠走快速路徑；報告只有強化思考為 true 時才提高層級。
+ * @param {string} kind menu 或 report
+ * @param {*} deepThinking 前端傳來的強化思考值
+ * @return {{thinkingLevel: string, maxOutputTokens: number}} 呼叫選項
+ */
+function buildGeminiCallOptions_(kind, deepThinking) {
+  // 報告且嚴格勾選時，才使用較高思考與較高輸出上限。
+  if (kind === "report" && normalizeDeepThinking_(deepThinking)) {
+    return {
+      thinkingLevel: GEMINI_THINKING_DEEP_, // 強化思考。
+      maxOutputTokens: GEMINI_REPORT_DEEP_MAX_OUTPUT_TOKENS_, // 避免 JSON 被截斷。
+    };
+  }
+  // 報告的預設快速路徑。
+  if (kind === "report") {
+    return {
+      thinkingLevel: GEMINI_THINKING_FAST_, // 預設求快。
+      maxOutputTokens: GEMINI_REPORT_FAST_MAX_OUTPUT_TOKENS_, // 限制報告長度。
+    };
+  }
+  // 引導題與其他呼叫都走快速路徑。
+  return {
+    thinkingLevel: GEMINI_THINKING_FAST_, // 引導題不套用強化思考。
+    maxOutputTokens: GEMINI_MENU_MAX_OUTPUT_TOKENS_, // 限制選單長度。
+  };
+}
+
+/**
  * 呼叫 Gemini 並驗證結果；依錯誤類型重試同一模型或改打下一個備援模型。
  * @param {Object} prompt 含 system 與 user 的提示詞
  * @param {Object} schema 結構化輸出 Schema
  * @param {Function} validate 清洗並驗證輸出的函式，不合格時拋錯
+ * @param {Object=} options 思考層級與輸出上限；省略時走快速路徑
  * @return {Object} 驗證後的結果
  */
-function callGeminiJSONWithRetry_(prompt, schema, validate) {
+function callGeminiJSONWithRetry_(prompt, schema, validate, options) {
   const chain = getGeminiModelChain_(); // 主模型在前，備援在後。
+  const callOptions = options || buildGeminiCallOptions_("menu", false); // 未傳時走快速路徑。
   let lastErr = null; // 最後一次失敗，供整條鏈結束時拋出。
 
   // 依序嘗試模型鏈中的每一個模型。
@@ -169,8 +200,8 @@ function callGeminiJSONWithRetry_(prompt, schema, validate) {
     while (sameModelAttempts < 2) {
       sameModelAttempts++; // 記錄這次第幾次嘗試。
       try {
-        const result = validate(callGeminiJSON_(prompt.user, schema, prompt.system, modelId)); // 呼叫並清洗。
-        Logger.log("Gemini 呼叫成功，實際模型：" + modelId); // 記錄真正成功的模型。
+        const result = validate(callGeminiJSON_(prompt.user, schema, prompt.system, modelId, callOptions)); // 呼叫並清洗。
+        Logger.log("Gemini 呼叫成功，實際模型：" + modelId + "，思考層級：" + callOptions.thinkingLevel); // 記錄真正成功的模型。
         return result; // 成功就結束整條鏈。
       } catch (err) {
         lastErr = err; // 記下這次失敗。
@@ -195,13 +226,40 @@ function callGeminiJSONWithRetry_(prompt, schema, validate) {
 
 /**
  * 呼叫 Gemini generateContent，並強制回傳符合 Schema 的 JSON。
+ * 若模型拒絕思考層級，會改送不含該參數的請求。
  * @param {string} prompt 使用者內容
  * @param {Object} schema responseSchema
  * @param {string=} systemInstruction 系統指示
  * @param {string=} modelId 指定模型；未傳時使用主模型
+ * @param {Object=} options 思考層級與輸出上限
  * @return {Object} 解析後的 JSON 物件
  */
-function callGeminiJSON_(prompt, schema, systemInstruction, modelId) {
+function callGeminiJSON_(prompt, schema, systemInstruction, modelId, options) {
+  const callOptions = options || buildGeminiCallOptions_("menu", false); // 未傳時走快速路徑。
+  try {
+    // 先帶思考層級呼叫。
+    return requestGeminiJSON_(prompt, schema, systemInstruction, modelId, callOptions, true);
+  } catch (err) {
+    // 只有帶思考設定且被 HTTP 400 拒絕時，才改送不含思考參數的請求。
+    if (err && err.httpCode === 400 && err.thinkingRejected) {
+      Logger.log("模型不接受思考層級，改送不含思考設定的請求：" + (modelId || ""));
+      return requestGeminiJSON_(prompt, schema, systemInstruction, modelId, callOptions, false);
+    }
+    throw err; // 其他錯誤交給重試與備援鏈。
+  }
+}
+
+/**
+ * 實際送出一次 Gemini generateContent 請求。
+ * @param {string} prompt 使用者內容
+ * @param {Object} schema responseSchema
+ * @param {string=} systemInstruction 系統指示
+ * @param {string=} modelId 指定模型；未傳時使用主模型
+ * @param {Object} options 思考層級與輸出上限
+ * @param {boolean} includeThinking 是否附上思考層級
+ * @return {Object} 解析後的 JSON 物件
+ */
+function requestGeminiJSON_(prompt, schema, systemInstruction, modelId, options, includeThinking) {
   const cfg = getConfig_(); // 讀取 API 金鑰與模型名稱。
   const resolvedModel = normalizeGeminiModelId_(modelId || cfg.model); // 未指定時使用主模型。
   // 組成 Gemini REST 端點，模型名稱做 URL 編碼。
@@ -216,8 +274,15 @@ function callGeminiJSON_(prompt, schema, systemInstruction, modelId) {
     generationConfig: {
       responseMimeType: "application/json", // 強制以 JSON 回傳。
       responseSchema: schema, // 用 Schema 限制輸出結構。
+      maxOutputTokens: options.maxOutputTokens, // 限制輸出長度。
     },
   };
+  // Gemini 3 使用 thinkingLevel，不使用已過時的 thinkingBudget。
+  if (includeThinking) {
+    payload.generationConfig.thinkingConfig = {
+      thinkingLevel: options.thinkingLevel, // MINIMAL 或 HIGH。
+    };
+  }
   // 系統指示與使用者內容分開放。
   if (systemInstruction) {
     payload.systemInstruction = { parts: [{ text: systemInstruction }] };
@@ -242,12 +307,14 @@ function callGeminiJSON_(prompt, schema, systemInstruction, modelId) {
   // 非 200 視為失敗，並依狀態碼決定停止、換模型或重試。
   if (code !== 200) {
     const kind = classifyGeminiHttpStatus_(code); // 把狀態碼轉成失敗類型。
-    logAndThrowSafeAiError_(
-      "Gemini API 失敗 HTTP " + code + "（" + resolvedModel + "）：" + body,
-      shouldStopGeminiChain_(kind),
-      kind,
-      code,
-    );
+    // 先組出錯誤，讓上層判斷要不要拿掉思考參數再試。
+    Logger.log("Gemini API 失敗 HTTP " + code + "（" + resolvedModel + "）：" + body);
+    const err = inputError_(SAFE_AI_ERROR_); // 前端只會看到固定短訊息。
+    err.isPermanent = shouldStopGeminiChain_(kind); // 供重試流程判斷是否立刻停止。
+    err.failureKind = kind; // 失敗類型。
+    err.httpCode = Number(code); // 保留狀態碼方便紀錄。
+    err.thinkingRejected = includeThinking && code === 400; // 標記這次可能是思考參數被拒。
+    throw err; // 拋出錯誤。
   }
 
   let json; // 解析後的 HTTP 回應。

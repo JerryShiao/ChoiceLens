@@ -45,6 +45,21 @@ var GEMINI_MODEL_CHAIN_MAX_ = 3;
 /** 同一模型短退避重試前的等待毫秒數。 */
 var GEMINI_RETRY_SLEEP_MS_ = 800;
 
+/** 預設快速路徑使用的思考層級。Flash-Lite 預設也是這一層。 */
+var GEMINI_THINKING_FAST_ = "MINIMAL";
+
+/** 使用者勾選強化思考後，報告呼叫使用的思考層級。 */
+var GEMINI_THINKING_DEEP_ = "HIGH";
+
+/** 引導題呼叫的輸出長度上限。 */
+var GEMINI_MENU_MAX_OUTPUT_TOKENS_ = 2048;
+
+/** 快速報告呼叫的輸出長度上限。 */
+var GEMINI_REPORT_FAST_MAX_OUTPUT_TOKENS_ = 3072;
+
+/** 強化思考報告呼叫的輸出長度上限，避免思考佔用後 JSON 被截斷。 */
+var GEMINI_REPORT_DEEP_MAX_OUTPUT_TOKENS_ = 8192;
+
 /**
  * 把前端可能傳來的決策狀態代碼，正規化成系統內部代碼。
  * A / NO_DIRECTION：沒方向。

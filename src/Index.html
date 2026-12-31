@@ -12,7 +12,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <!-- 瀏覽器分頁標題；實際標題也會由 doGet 再設一次。 -->
     <title>ChoiceLens</title>
-    <!-- 固定版本的 Chart.js，供 B 類型結果頁繪製加權總分。 -->
+    <!-- 固定版本的 Chart.js，供結果頁繪製真實分數。 -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
     <!-- 引入本機樣式片段。 -->
     <?!= include_('Stylesheet'); ?>
@@ -28,8 +28,20 @@
         <!-- 主標題。 -->
         <h1>把卡住的決定，整理成下一步</h1>
         <!-- 流程說明。 -->
-        <p class="lede">先判斷你卡在哪一種決定，再回答幾道針對這個情境的問題，最後得到可執行的分析。</p>
+        <p class="lede">先判斷你卡在哪一種決定，系統再指定對應的決策框架。這不是自由聊天，而是依框架完成的結構化分析。</p>
       </header>
+
+      <!-- 與一般 AI 對話的差別，所有階段都看得到。 -->
+      <section class="diff-banner" aria-label="這套分析與一般對話的差別">
+        <!-- 差別標題。 -->
+        <h2>為什麼不是一般 AI 對話</h2>
+        <!-- 三個固定差異。 -->
+        <ul class="diff-list">
+          <li>框架由系統依決策類型指定，不由模型自行挑選。</li>
+          <li>A 類型會用 10-10-10、奧德賽計畫與價值觀排序，把時間尺度、替代路徑與核心價值拆開來看。</li>
+          <li>B 類型的加權總分由後端計算；C 類型會先判定單雙向門，再做事前驗屍與 WOOP 行動。</li>
+        </ul>
+      </section>
 
       <!-- 隱私提醒，所有階段都看得到。 -->
       <p class="privacy">請勿填寫真實姓名、公司名稱、身分證字號或詳細財務帳戶明細。</p>
@@ -51,6 +63,8 @@
       <section id="stageProfile" class="panel">
         <!-- 區塊標題。 -->
         <h2>目前遇到的困境</h2>
+        <!-- 選擇決策狀態後，顯示該類型會套用的框架。 -->
+        <div id="profileFrameworks" class="framework-grid"></div>
         <!-- 困境領域。 -->
         <fieldset>
           <!-- 欄位名稱。 -->
@@ -98,6 +112,8 @@
         <p id="menuIntro" class="lede"></p>
         <!-- 系統套用的框架，只顯示名稱。 -->
         <p id="menuFrameworks" class="meta"></p>
+        <!-- 本次框架的優勢卡片，文案由前端固定提供。 -->
+        <div id="questionFrameworks" class="framework-grid"></div>
         <!-- 題目容器，由腳本依題型渲染。 -->
         <div id="questionList" class="stack"></div>
         <!-- B 類型才顯示的加權矩陣。 -->
@@ -105,7 +121,7 @@
           <!-- 矩陣標題。 -->
           <h3>比較兩個選項</h3>
           <!-- 矩陣說明。 -->
-          <p class="lede">請寫下兩個具體選項，並用 1 到 5 分為 3 到 5 個評估維度設定權重與分數。</p>
+          <p class="lede">請寫下兩個具體選項，並用 1 到 5 分為 3 到 5 個評估維度設定權重與分數。總分會由系統計算。</p>
           <!-- 兩個選項名稱。 -->
           <div class="two-col">
             <!-- 選項 A。 -->
@@ -127,6 +143,13 @@
             <button id="btnRemoveCriterion" type="button">移除最後一個維度</button>
           </div>
         </div>
+        <!-- 強化思考勾選，預設不勾選，只影響報告產生。 -->
+        <label class="choice deep-think">
+          <!-- 只有嚴格勾選才會提高報告的思考層級。 -->
+          <input id="deepThinking" type="checkbox">
+          <!-- 說明等待與分析取捨。 -->
+          <span>強化思考（等待較久，分析較深入）<small>未勾選時會用較快的方式產生報告。勾選後等待會變長，這不是保證品質一定提升。</small></span>
+        </label>
         <!-- 送出分析，或回到階段 0 重新開始。 -->
         <div class="row-actions">
           <button id="btnAnalyze" type="button" class="primary">送出並產生報告</button>
@@ -136,46 +159,92 @@
 
       <!-- 階段 2：分析報告。 -->
       <section id="stageReport" class="panel hidden">
+        <!-- 結構化分析聲明。 -->
+        <p id="reportMethod" class="method-note"></p>
         <!-- 一句話總結。 -->
         <h2 id="reportHeadline"></h2>
         <!-- 門型與框架摘要。 -->
         <p id="reportMeta" class="meta"></p>
         <!-- 完整摘要。 -->
         <p id="reportSummary" class="summary"></p>
+        <!-- 本次框架優勢。 -->
+        <div id="reportFrameworks" class="framework-grid"></div>
         <!-- 門型說明。 -->
         <article class="card">
           <h3>這個決定能不能回頭</h3>
+          <!-- 雙向門或單向門的視覺標記。 -->
+          <p id="doorBadge" class="door-badge"></p>
           <p id="reportDoor"></p>
         </article>
-        <!-- B 類型才顯示的圖表。 -->
+        <!-- B 類型才顯示的總分圖。 -->
         <article id="chartCard" class="card hidden">
-          <h3>加權比較</h3>
+          <h3>加權總分</h3>
           <p id="chartCaption" class="meta"></p>
           <canvas id="scoreChart" height="180"></canvas>
         </article>
-        <!-- 框架洞察。 -->
+        <!-- B 類型才顯示的各維度分組圖。 -->
+        <article id="rowChartCard" class="card hidden">
+          <h3>各評估維度的加權分數</h3>
+          <p class="meta">分數來自你填的權重與評分，由系統計算。</p>
+          <canvas id="rowChart" height="220"></canvas>
+        </article>
+        <!-- 有量表題時顯示使用者自己填的分數。 -->
+        <article id="scaleChartCard" class="card hidden">
+          <h3>你在量表題填的分數</h3>
+          <p class="meta">1 分最低，5 分最高。這是你自己的填答，不是模型評分。</p>
+          <canvas id="scaleChart" height="180"></canvas>
+        </article>
+        <!-- 框架洞察改成短卡片。 -->
         <article class="card">
           <h3>框架洞察</h3>
-          <div id="reportInsights" class="stack"></div>
+          <div id="reportInsights" class="card-grid"></div>
         </article>
         <!-- 盲點。 -->
         <article class="card">
           <h3>可能忽略的地方</h3>
-          <ul id="reportBlindSpots"></ul>
+          <div id="reportBlindSpots" class="card-grid"></div>
         </article>
         <!-- 替代方案。 -->
         <article class="card">
           <h3>其他可行路徑</h3>
-          <ul id="reportAlternatives"></ul>
+          <div id="reportAlternatives" class="card-grid"></div>
         </article>
         <!-- 最小可行行動。 -->
         <article class="card">
           <h3>未來 7 到 30 天可以先做的事</h3>
-          <ol id="reportActions" class="actions"></ol>
+          <div id="reportActions" class="card-grid"></div>
         </article>
         <!-- 開始新的評估。 -->
         <button id="btnRestartFromReport" type="button" class="primary">開始新的評估</button>
       </section>
+
+      <!-- 頁尾版權與開發者資訊。 -->
+      <footer class="site-footer">© 2026 蕭淯浩 · Built with Google Apps Script, Gemini &amp; Chart.js</footer>
+    </div>
+
+    <!-- 全畫面載入層，呼叫後端時顯示並鎖住輸入。 -->
+    <div id="loadingOverlay" class="loading-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="loadingTitle" aria-describedby="loadingHint">
+      <!-- 載入卡片。 -->
+      <div class="loading-card">
+        <!-- 旋轉動畫。 -->
+        <div class="loader" aria-hidden="true">
+          <span class="loader-ring"></span>
+          <span class="loader-ring delay"></span>
+          <span class="loader-core"></span>
+        </div>
+        <!-- 目前步驟。 -->
+        <h2 id="loadingTitle">正在分析</h2>
+        <!-- 步驟說明，由腳本寫入。 -->
+        <p id="loadingStep" class="lede"></p>
+        <!-- 估計進度條。 -->
+        <div class="progress-track" aria-hidden="true">
+          <div id="loadingBar" class="progress-bar"></div>
+        </div>
+        <!-- 估計百分比。 -->
+        <p id="loadingPercent" class="loading-percent">0%</p>
+        <!-- 說明這不是模型真實完成率。 -->
+        <p id="loadingHint" class="hint">這是依等待時間推估的進度，不是模型的實際完成率。</p>
+      </div>
     </div>
     <!-- 引入前端腳本片段。 -->
     <?!= include_('JavaScript'); ?>

@@ -515,6 +515,35 @@ function testUnitChecks_() {
   assert_(shouldRetrySameGeminiModel_("overload") && shouldRetrySameGeminiModel_("invalid_output"), "過載與輸出不合格先重試同模型");
   assert_(!shouldRetrySameGeminiModel_("quota") && !shouldRetrySameGeminiModel_("model_missing"), "配額與模型不存在立刻換模型");
 
+  // 強化思考只接受嚴格 true，且只有報告會提高思考層級。
+  assertEqual_(normalizeDeepThinking_(true), true, "嚴格 true 才啟用強化思考");
+  assertEqual_(normalizeDeepThinking_(false), false, "false 不啟用強化思考");
+  assertEqual_(normalizeDeepThinking_("true"), false, "字串 true 不能啟用強化思考");
+  assertEqual_(normalizeDeepThinking_(1), false, "數字不能啟用強化思考");
+  assertEqual_(normalizeDeepThinking_(null), false, "空值不能啟用強化思考");
+  assertEqual_(buildGeminiCallOptions_("menu", true), {
+    thinkingLevel: "MINIMAL",
+    maxOutputTokens: GEMINI_MENU_MAX_OUTPUT_TOKENS_,
+  }, "引導題即使要求強化思考仍走 MINIMAL");
+  assertEqual_(buildGeminiCallOptions_("report", false), {
+    thinkingLevel: "MINIMAL",
+    maxOutputTokens: GEMINI_REPORT_FAST_MAX_OUTPUT_TOKENS_,
+  }, "未勾選時報告走 MINIMAL");
+  assertEqual_(buildGeminiCallOptions_("report", true), {
+    thinkingLevel: "HIGH",
+    maxOutputTokens: GEMINI_REPORT_DEEP_MAX_OUTPUT_TOKENS_,
+  }, "勾選後報告走 HIGH");
+  assertEqual_(buildGeminiCallOptions_("report", "true").thinkingLevel, "MINIMAL", "非布林值不能讓報告走 HIGH");
+  assert_(prompt.system.indexOf("精簡輸出") !== -1, "引導題提示詞要求精簡輸出");
+  assert_(buildReportPrompt_({
+    frameworks: fw,
+    reversibility: "ONE_WAY",
+    matrixScores: null,
+    profile: {},
+    menu: { questions: [] },
+    answers: { responses: {} },
+  }).system.indexOf("精簡輸出") !== -1, "報告提示詞要求精簡輸出");
+
   // 執行來源判斷。
   const now = Date.parse("2026-01-01T00:00:00Z");
   const editor = { processType: "EDITOR", startTime: "2025-12-31T23:59:59.123456789Z" };

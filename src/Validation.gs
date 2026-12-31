@@ -171,6 +171,16 @@ function isUuid_(value) {
 }
 
 /**
+ * 判斷是否啟用強化思考。
+ * 只有嚴格的布林 true 才生效，字串、數字或其他值都視為未勾選。
+ * @param {*} value 前端傳來的值
+ * @return {boolean} 是否強化思考
+ */
+function normalizeDeepThinking_(value) {
+  return value === true; // 只有真正的 true 才打開強化思考。
+}
+
+/**
  * 檢查填答的基本格式與大小。
  * @param {Object} answers 前端送來的答案
  */

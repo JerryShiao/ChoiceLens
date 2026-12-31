@@ -23,6 +23,7 @@ function buildGuidedMenuPrompt_(profile, frameworks, reversibility) {
     "題型只能是 single_choice、scale、short_text。",
     "single_choice 必須提供 3 到 5 個 options；scale 代表 1 到 5 分。",
     "每題都要對準使用者情境與可能盲點，不要問空泛問題。",
+    "請精簡輸出：introMessage 一句，question 與 reasonHint 各一句，不要寫長篇說明。",
     "系統已決定套用框架，selectedFrameworks 與每題的 frameworkTag 必須使用這些名稱：" + frameworks.join("、"),
     "決策類型：" + profile.decisionType,
     "不可逆程度判定：" + reversibility,
@@ -77,6 +78,7 @@ function buildReportPrompt_(context) {
       ? "加權矩陣總分：選項 A " + scores.totalA + " 分，選項 B " + scores.totalB + " 分，勝出方 " + scores.winner + "（TIE 代表平手）。"
       : "本次沒有加權矩陣。",
     "報告需包含：一句話總結、框架洞察、盲點、第三選擇，actionPlanMVA 必須剛好 " + MVA_COUNT_ + " 項未來 7 到 30 天的低成本行動。",
+    "請精簡輸出：headline 一句；summary 不超過 120 字；每則 insight 兩到三句；盲點與替代方案各用一句。",
   ].join("\n");
 
   // 使用者資料與先前產生的題目都以 JSON 包裝。

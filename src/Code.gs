@@ -67,10 +67,10 @@ function generateGuidedMenu_(profile) {
   ensureSheetsReady_(); // 輸入合格後才確認工作表可用。
   const sessionId = Utilities.getUuid(); // 產生匿名 SessionId。
   const prompt = buildGuidedMenuPrompt_(normalizedProfile, frameworks, reversibility); // 組成提示詞。
-  // 呼叫 Gemini 並清洗結果；呼叫或驗證失敗時重試一次。
+  // 引導題固定走快速思考，避免第一段等待被拉長。
   const menu = callGeminiJSONWithRetry_(prompt, buildMenuSchema_(frameworks), function (rawMenu) {
     return sanitizeGuidedMenu_(rawMenu, frameworks); // 清洗並驗證選單。
-  });
+  }, buildGeminiCallOptions_("menu", false));
 
   // 把這次分類結果寫入 Sessions。
   appendSessionRow_({
@@ -98,12 +98,13 @@ function generateGuidedMenu_(profile) {
  * @param {string} sessionId 對應 Sessions 的識別碼
  * @param {Object} profile 階段 0 資料；實際分析以 Sessions 內儲存值為準
  * @param {Object} answers 動態引導填答與可選的加權矩陣
+ * @param {boolean=} deepThinking 是否強化思考；只有嚴格的 true 才生效
  * @return {Object} 框架、矩陣分數、門型與報告
  */
-function submitAndAnalyze(sessionId, profile, answers) {
+function submitAndAnalyze(sessionId, profile, answers, deepThinking) {
   try {
     assertRateLimit_(); // 套用速率限制。
-    return submitAndAnalyze_(sessionId, profile, answers); // 交給內部實作處理。
+    return submitAndAnalyze_(sessionId, profile, answers, deepThinking); // 交給內部實作處理。
   } catch (err) {
     throw publicError_(err); // 對外只丟出可公開的錯誤訊息。
   }
@@ -115,9 +116,10 @@ function submitAndAnalyze(sessionId, profile, answers) {
  * @param {string} sessionId 對應 Sessions 的識別碼
  * @param {Object} profile 前端傳來的階段 0 資料
  * @param {Object} answers 動態引導填答與可選的加權矩陣
+ * @param {boolean=} deepThinking 是否強化思考；非法值視為未勾選
  * @return {Object} 框架、矩陣分數、門型與報告
  */
-function submitAndAnalyze_(sessionId, profile, answers) {
+function submitAndAnalyze_(sessionId, profile, answers, deepThinking) {
   const safeSessionId = String(sessionId || "").trim(); // 清掉 SessionId 前後空白。
   if (!isUuid_(safeSessionId)) throw inputError_(SAFE_INPUT_ERROR_); // SessionId 必須是合法 UUID。
   assertAnswersShape_(answers); // 先檢查填答的基本格式與大小。
@@ -158,10 +160,12 @@ function submitAndAnalyze_(sessionId, profile, answers) {
 
   try {
     const prompt = buildReportPrompt_(job); // 組成給 Gemini #2 的提示詞。
+    // 只有嚴格的 true 才提高報告思考層級；引導題不受這個勾選影響。
+    const reportOptions = buildGeminiCallOptions_("report", deepThinking);
     // 在鎖外呼叫 Gemini 並清洗報告；呼叫或驗證失敗時重試一次。
     const report = callGeminiJSONWithRetry_(prompt, buildReportSchema_(job.frameworks), function (rawReport) {
       return sanitizeReport_(rawReport, job.reversibility, job.frameworks); // 清洗並驗證報告。
-    });
+    }, reportOptions);
 
     // 第二段鎖：重新確認狀態後才寫入結果。
     withLock_(function () {
