@@ -4,7 +4,7 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 
 後端依職責分成這些檔案，全部放在 `src/`：
 
-- `Code.gs`：`doGet`、`generateGuidedMenu`、`submitAndAnalyze`
+- `Code.gs`：`doGet`、`generateGuidedMenu`、`submitAndAnalyze`、`getDecisionReport`
 - `Config.gs`：常數、框架路由、Schema 與工作表標題
 - `Sheets.gs`：試算表讀寫、鎖、Session 狀態與過期紀錄清理
 - `Gemini.gs`：模型鏈、呼叫、重試，以及選單與報告清洗
@@ -28,7 +28,8 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 ## 資安約定
 
 - 名稱以 `_` 結尾的函式為私有，不會出現在編輯器下拉選單，前端 `google.script.run` 也無法呼叫。
-- 前端可呼叫的業務入口僅限 `doGet`、`generateGuidedMenu`、`submitAndAnalyze`。
+- 前端可呼叫的業務入口僅限 `doGet`、`generateGuidedMenu`、`submitAndAnalyze`、`getDecisionReport`。
+- 歷史回顧只靠 `SessionId` 查詢，不另做登入綁定。找不到、未完成、超過 30 天或格式不合格時，都回同一則公開訊息，不揭露試算表內容。
 - 編輯器驗收入口為公開函式，但會檢查執行來源；若從 Web App 呼叫會被拒絕。
 - `runScheduledCleanup` 只允許時間觸發或編輯器執行；Web App 呼叫會被拒絕。
 - 開發階段 Web App 部署請維持「執行身分：我 / 誰可以存取：僅自己」。
@@ -52,10 +53,11 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 6. `runTestNoDirection`：A 類型完整流程
 7. `runTestSubmitAndAnalyze`：B 類型完整流程，含加權矩陣
 8. `runTestFearOfFailure`：C 類型完整流程
-9. `runEditorChecks`：依序執行以上全部步驟，最後印出「全部驗收檢查通過」
-10. `runInstallCleanupTrigger`：安裝或重設每日清理觸發；會先刪除同名舊觸發
-11. `runScheduledCleanup`：立刻清理過期紀錄；未完成列保留 3 天，完成列保留 30 天
-12. `runTestCleanupExpiredRecords`：寫入過期與未過期測試列後執行清理。這會刪除試算表上**所有**已過期列
+9. `runTestGetDecisionReport`：先跑完一筆 B 類型分析，再用 `SessionId` 查回報告
+10. `runEditorChecks`：依序執行步驟 1 到 8，最後印出「全部驗收檢查通過」。回顧讀寫已包含在單元檢查與完整流程中
+11. `runInstallCleanupTrigger`：安裝或重設每日清理觸發；會先刪除同名舊觸發
+12. `runScheduledCleanup`：立刻清理過期紀錄；未完成列保留 3 天，完成列保留 30 天
+13. `runTestCleanupExpiredRecords`：寫入過期與未過期測試列後執行清理。這會刪除試算表上**所有**已過期列
 
 `runEditorChecks` 不包含安裝觸發與清理測試，避免全套驗收誤刪仍想保留的舊紀錄。
 
@@ -83,8 +85,9 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 1. 在 Apps Script 編輯器選「部署 → 測試部署」，開啟 `/dev` 網址。
 2. 完成狀態分類、引導問題；若是 B 類型，再填兩個選項與 3 到 5 個評估維度。
 3. 若希望報告較深入，可在送出前勾選「強化思考」。這會拉長等待，且不保證品質一定提升。未勾選時走較快的預設路徑。引導問題固定走快速產生。
-4. 送出後查看報告。B 類型會顯示加權總分圖與各維度分數圖；若有量表題，也會顯示你自己填的分數。
+4. 送出後查看報告。B 類型會顯示加權總分圖與各維度分數圖；若有量表題，也會顯示你自己填的分數。結果頁會顯示 `SessionId` 與回顧連結，也可下載純文字摘要。下載在瀏覽器產生，不會寄 Email。
 5. 填答會暫存在這個瀏覽器的 `localStorage`。重新整理可回到未完成階段；分析完成或按「重新開始」會清除草稿。載入期間會顯示估計進度，這不是模型的實際完成率。
+6. 若要回顧，可在首頁貼上 `SessionId`，或開啟結果頁的回顧連結。只有已完成且仍在 30 天保留期內的報告可以查回；到期後即使列尚未被清理，也無法再回顧。
 
 ### 確認 Web App 無法執行驗收函式
 
@@ -93,4 +96,5 @@ Google Apps Script Web App + Google Sheets + Gemini API。
 ## 公開 API
 
 - `generateGuidedMenu(profile)`：寫入 Sessions，回傳 `sessionId` 與動態引導選單
-- `submitAndAnalyze(sessionId, profile, answers, deepThinking)`：執行框架運算並回傳 `{ frameworksUsed, matrixScores, reversibility, report }`。`deepThinking` 只有嚴格的 `true` 才會讓報告改用較高思考層級
+- `submitAndAnalyze(sessionId, profile, answers, deepThinking)`：執行框架運算並回傳 `{ sessionId, frameworksUsed, matrixScores, reversibility, report, questions, answers }`。`deepThinking` 只有嚴格的 `true` 才會讓報告改用較高思考層級
+- `getDecisionReport(sessionId)`：讀回已完成且仍在 30 天保留期內的報告。回傳形狀與分析結果相容，並附上量表重繪需要的 `questions` 與 `answers`。找不到、未完成、過期或格式不合格時回傳固定公開訊息

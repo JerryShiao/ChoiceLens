@@ -51,7 +51,9 @@
       session: null, // generateGuidedMenu 的回傳值。
       answers: {}, // 引導題填答。
       matrix: emptyMatrix(), // B 類型矩陣。
-      deepThinking: false // 是否勾選強化思考。
+      deepThinking: false, // 是否勾選強化思考。
+      reportResult: null, // 目前畫面上的分析結果，供下載摘要使用。
+      scaleQuestions: [] // 量表圖重繪用的題目。
     };
   }
 
@@ -667,10 +669,12 @@
         runner.submitAndAnalyze(state.session.sessionId, state.profile, payload, deepThinking);
       },
       onSuccess: function (result) {
+        // 後端若沒帶回 sessionId，就沿用本次作答的識別碼。
+        if (!result.sessionId && state.session) result.sessionId = state.session.sessionId;
         renderReport(result);
         showStage("report");
         clearDraft();
-        setStatus("分析完成。", false);
+        setStatus("分析完成。請保存 SessionId，30 天內可以回顧這份報告。", false);
       }
     }, deepThinking ? 42000 : 20000);
   }
@@ -715,6 +719,11 @@
   function renderReport(result) {
     var report = result.report || {};
     var frameworks = result.frameworksUsed || [];
+    state.reportResult = result; // 留下結果供下載摘要。
+    // 回顧與剛完成的分析都優先用回傳的題目與填答畫量表圖。
+    if (result.questions) state.scaleQuestions = result.questions;
+    else if (state.session && state.session.menu) state.scaleQuestions = state.session.menu.questions || [];
+    if (result.answers) state.answers = result.answers;
     setText($("reportMethod"), "本次不是自由對話，而是依上述框架完成的結構化分析。");
     setText($("reportHeadline"), report.headline || "分析報告");
     setText($("reportSummary"), report.summary || "");
@@ -746,6 +755,171 @@
     fillCards($("reportAlternatives"), report.alternativeOptions);
     fillCards($("reportActions"), report.actionPlanMVA, true);
     renderCharts(result.matrixScores);
+    fillReviewPanel(result.sessionId || (state.session && state.session.sessionId) || "");
+  }
+
+  /**
+   * 把 SessionId 與回顧連結寫進結果頁，文字都走 textContent。
+   * @param {string} sessionId 本次識別碼
+   */
+  function fillReviewPanel(sessionId) {
+    setText($("reportSessionId"), sessionId || "（無法顯示 SessionId）");
+    setText($("reportReviewLink"), sessionId ? buildReviewUrl(sessionId) : "");
+  }
+
+  /**
+   * 組出可分享的回顧網址。
+   * @param {string} sessionId 本次識別碼
+   * @return {string} 帶 sessionId 參數的 Web App 網址
+   */
+  function buildReviewUrl(sessionId) {
+    var base = String(typeof WEB_APP_URL === "undefined" ? "" : WEB_APP_URL || "").split("?")[0];
+    // 本機模擬或編輯器預覽拿不到部署網址時，改用目前頁面網址。
+    if (!base) {
+      try {
+        base = String(window.location.href || "").split("?")[0];
+      } catch (err) {
+        base = "";
+      }
+    }
+    return base ? base + "?sessionId=" + encodeURIComponent(sessionId) : sessionId;
+  }
+
+  /**
+   * 檢查字串是否為 UUID，規則與後端一致。
+   * @param {string} value 待檢查值
+   * @return {boolean} 是否符合格式
+   */
+  function isUuid(value) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || "").trim());
+  }
+
+  /**
+   * 用 SessionId 查回已完成的報告。
+   * @param {string} sessionId 要回顧的識別碼
+   */
+  function reviewReport(sessionId) {
+    var safeId = String(sessionId || "").trim();
+    if (!isUuid(safeId)) {
+      setStatus("找不到可回顧的報告，請確認 SessionId 或重新開始", true);
+      return;
+    }
+    callBackend("正在讀取先前的報告…", {
+      start: function (runner) { runner.getDecisionReport(safeId); },
+      onSuccess: function (result) {
+        // 回顧沒有完整 session 物件時，用回傳資料補齊量表圖需要的結構。
+        state.session = {
+          sessionId: result.sessionId || safeId,
+          decisionType: result.matrixScores ? "AB_DILEMMA" : "",
+          frameworks: result.frameworksUsed || [],
+          reversibility: result.reversibility,
+          menu: { questions: result.questions || [] }
+        };
+        state.answers = result.answers || {};
+        state.scaleQuestions = result.questions || [];
+        renderReport(result);
+        showStage("report");
+        clearDraft();
+        setStatus("已載入先前的報告。", false);
+      }
+    }, 6000);
+  }
+
+  /**
+   * 把結果頁上的回顧連結複製到剪貼簿。
+   */
+  function copyReviewLink() {
+    var link = $("reportReviewLink").textContent || "";
+    if (!link) {
+      setStatus("目前沒有可複製的回顧連結。", true);
+      return;
+    }
+    // 瀏覽器允許時直接寫入剪貼簿。
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(function () {
+        setStatus("已複製回顧連結。", false);
+      }).catch(function () {
+        setStatus("無法自動複製，請手動選取回顧連結。", true);
+      });
+      return;
+    }
+    setStatus("請手動選取回顧連結後複製。", false);
+  }
+
+  /**
+   * 在瀏覽器產生並下載純文字報告摘要，不另外呼叫後端。
+   */
+  function downloadReportSummary() {
+    var result = state.reportResult;
+    if (!result || !result.report) {
+      setStatus("目前沒有可下載的報告。", true);
+      return;
+    }
+    var text = buildReportSummaryText(result);
+    var blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = "choicelens-report.txt";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setStatus("已下載報告摘要。", false);
+  }
+
+  /**
+   * 組成下載用的純文字摘要。
+   * @param {Object} result 目前的分析結果
+   * @return {string} 摘要全文
+   */
+  function buildReportSummaryText(result) {
+    var report = result.report || {};
+    var twoWay = result.reversibility === "TWO_WAY";
+    var lines = [];
+    lines.push("ChoiceLens 報告摘要");
+    lines.push("SessionId: " + (result.sessionId || ""));
+    lines.push("");
+    lines.push("一句話總結");
+    lines.push(report.headline || "");
+    lines.push("");
+    lines.push("門型");
+    lines.push(twoWay ? "雙向門，可以回頭" : "單向門，較難回頭");
+    if (report.reversibilityAdvice && report.reversibilityAdvice.comment) {
+      lines.push(report.reversibilityAdvice.comment);
+    }
+    lines.push("");
+    lines.push("套用框架");
+    lines.push((result.frameworksUsed || []).join("、"));
+    lines.push("");
+    lines.push("完整摘要");
+    lines.push(report.summary || "");
+    // B 類型才有矩陣分數。
+    if (result.matrixScores) {
+      var scores = result.matrixScores;
+      lines.push("");
+      lines.push("加權矩陣");
+      lines.push((scores.optionA || "選項 A") + "：" + scores.totalA);
+      lines.push((scores.optionB || "選項 B") + "：" + scores.totalB);
+      lines.push("目前較高：" + (scores.winner === "TIE" ? "平手" : ("選項 " + scores.winner)));
+    }
+    lines.push("");
+    lines.push("框架洞察");
+    (report.frameworkInsights || []).forEach(function (item) {
+      lines.push("- " + (item.framework || "") + "：" + (item.insight || ""));
+    });
+    lines.push("");
+    lines.push("可能忽略的地方");
+    (report.blindSpots || []).forEach(function (item) { lines.push("- " + item); });
+    lines.push("");
+    lines.push("其他可行路徑");
+    (report.alternativeOptions || []).forEach(function (item) { lines.push("- " + item); });
+    lines.push("");
+    lines.push("未來 7 到 30 天可以先做的事");
+    (report.actionPlanMVA || []).forEach(function (item, index) {
+      lines.push((index + 1) + ". " + item);
+    });
+    return lines.join("\n");
   }
 
   /**
@@ -833,7 +1007,10 @@
    */
   function renderScaleChart() {
     var card = $("scaleChartCard");
-    var questions = (state.session && state.session.menu && state.session.menu.questions) || [];
+    // 回顧結果會把題目放在 state.scaleQuestions；剛完成分析時也可從 session 讀。
+    var questions = state.scaleQuestions && state.scaleQuestions.length
+      ? state.scaleQuestions
+      : ((state.session && state.session.menu && state.session.menu.questions) || []);
     var labels = [];
     var values = [];
     questions.forEach(function (question) {
@@ -877,6 +1054,7 @@
     clearDraft();
     destroyCharts();
     fillProfileForm();
+    $("reviewSessionId").value = "";
     showStage("profile");
     setStatus("請先完成目前的狀態分類。", false);
   }
@@ -936,8 +1114,13 @@
   });
   $("btnMenu").addEventListener("click", submitProfile);
   $("btnAnalyze").addEventListener("click", submitAnswers);
+  $("btnReview").addEventListener("click", function () {
+    reviewReport($("reviewSessionId").value);
+  });
   $("btnRestartFromQuestions").addEventListener("click", restart);
   $("btnRestartFromReport").addEventListener("click", restart);
+  $("btnCopyReviewLink").addEventListener("click", copyReviewLink);
+  $("btnDownloadReport").addEventListener("click", downloadReportSummary);
   $("btnAddCriterion").addEventListener("click", function () {
     if (busy || state.matrix.criteria.length >= 5) return;
     state.matrix.criteria.push(emptyCriterion());
@@ -951,9 +1134,15 @@
     saveDraft();
   });
 
-  // 啟動時先畫出固定選項，再嘗試恢復草稿。
+  // 啟動時先畫出固定選項。帶合法 sessionId 的回顧連結優先於草稿。
   renderProfileChoices();
-  if (!restoreDraft()) {
+  var bootSessionId = typeof INITIAL_SESSION_ID === "undefined" ? "" : String(INITIAL_SESSION_ID || "").trim();
+  if (isUuid(bootSessionId)) {
+    $("reviewSessionId").value = bootSessionId;
+    showStage("profile");
+    renderProfileFrameworks();
+    reviewReport(bootSessionId);
+  } else if (!restoreDraft()) {
     showStage("profile");
     renderProfileFrameworks();
   }

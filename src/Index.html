@@ -102,6 +102,22 @@
         </label>
         <!-- 送出階段 0。 -->
         <button id="btnMenu" type="button" class="primary">產生引導問題</button>
+        <!-- 用已完成分析的 SessionId 查回報告。 -->
+        <div class="review-box">
+          <!-- 回顧區塊標題。 -->
+          <h3>回顧先前報告</h3>
+          <!-- 說明保留期限與輸入方式。 -->
+          <p class="lede">貼上分析完成後顯示的 SessionId。報告完成後 30 天內可以再查回。</p>
+          <!-- SessionId 輸入。 -->
+          <label class="field">
+            <!-- 欄位名稱。 -->
+            <span>SessionId</span>
+            <!-- 只接受 UUID 格式的識別碼。 -->
+            <input id="reviewSessionId" type="text" maxlength="36" autocomplete="off" spellcheck="false">
+          </label>
+          <!-- 送出查詢。 -->
+          <button id="btnReview" type="button">查詢先前報告</button>
+        </div>
       </section>
 
       <!-- 階段 1：動態引導題，必要時加上 B 類型矩陣。 -->
@@ -214,6 +230,23 @@
           <h3>未來 7 到 30 天可以先做的事</h3>
           <div id="reportActions" class="card-grid"></div>
         </article>
+        <!-- 本次識別碼、回顧連結與下載。 -->
+        <article class="card review-card">
+          <h3>保存這次報告</h3>
+          <!-- 說明 30 天內可用同一組識別碼回顧。 -->
+          <p class="lede">請保存 SessionId。30 天內可用下方連結或在首頁貼上這組 ID 再查看報告。</p>
+          <!-- SessionId 顯示。 -->
+          <p class="meta">SessionId</p>
+          <p id="reportSessionId" class="session-id"></p>
+          <!-- 可複製的回顧連結。 -->
+          <p class="meta">回顧連結</p>
+          <p id="reportReviewLink" class="review-link"></p>
+          <!-- 複製、下載與稍後回顧操作。 -->
+          <div class="row-actions">
+            <button id="btnCopyReviewLink" type="button">複製回顧連結</button>
+            <button id="btnDownloadReport" type="button" class="primary">下載報告摘要</button>
+          </div>
+        </article>
         <!-- 開始新的評估。 -->
         <button id="btnRestartFromReport" type="button" class="primary">開始新的評估</button>
       </section>
@@ -246,6 +279,11 @@
         <p id="loadingHint" class="hint">這是依等待時間推估的進度，不是模型的實際完成率。</p>
       </div>
     </div>
+    <!-- 由 doGet 注入回顧參數與 Web App 網址；非法 sessionId 會是空字串。 -->
+    <script>
+      var INITIAL_SESSION_ID = <?!= initialSessionIdJson ?>;
+      var WEB_APP_URL = <?!= webAppUrlJson ?>;
+    </script>
     <!-- 引入前端腳本片段。 -->
     <?!= include_('JavaScript'); ?>
   </body>

@@ -161,6 +161,7 @@ function findSession_(sessionId) {
       return {
         rowIndex: i + 1, // 試算表列號。
         sessionId: String(values[i][0]), // SessionId。
+        createdAt: values[i][1], // CreatedAt，回顧保留期在沒有完成時間時會用到。
         stage: String(values[i][2]), // Stage。
         decisionType: String(values[i][3]), // DecisionType。
         profileJson: String(values[i][4]), // ProfileJson。
@@ -177,13 +178,31 @@ function findSession_(sessionId) {
  * @return {boolean} 是否存在
  */
 function hasResponse_(sessionId) {
-  const sheet = getSheet_("Responses"); // 取得 Responses。
-  const lastRow = sheet.getLastRow(); // 最後一列。
-  if (lastRow < 2) return false; // 只有標題列。
-  const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues(); // 只讀 SessionId 欄。
-  return ids.some(function (row) {
-    return String(row[0]) === sessionId; // 比對識別碼。
-  });
+  return !!findResponse_(sessionId); // 能讀到對應列就視為已有報告。
+}
+
+/**
+ * 依 SessionId 在 Responses 尋找報告列。
+ * @param {string} sessionId 目標識別碼
+ * @return {Object|null} 找到的列資料；找不到則回傳 null
+ */
+function findResponse_(sessionId) {
+  const values = getSheet_("Responses").getDataRange().getValues(); // 一次讀出所有報告列。
+  // 從第 2 列開始找，與 Sessions 讀取方式一致。
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === sessionId) {
+      return {
+        rowIndex: i + 1, // 試算表列號。
+        sessionId: String(values[i][0]), // SessionId。
+        completedAt: values[i][1], // CompletedAt。
+        frameworksUsed: String(values[i][2] || ""), // 使用的框架，逗號分隔。
+        matrixScoresJson: String(values[i][3] || ""), // 矩陣分數 JSON；非 B 類型為空。
+        answersJson: String(values[i][4] || ""), // 填答 JSON。
+        reportJson: String(values[i][5] || ""), // 報告 JSON。
+      };
+    }
+  }
+  return null; // 找不到。
 }
 
 /**

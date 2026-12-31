@@ -171,6 +171,25 @@ function isUuid_(value) {
 }
 
 /**
+ * 解析試算表裡保存的 JSON 物件。
+ * 空白、無法解析、陣列或非物件都回傳 null，不把解析細節丟給呼叫端。
+ * @param {*} raw 試算表欄位值
+ * @return {Object|null} 物件；不合格時為 null
+ */
+function parseStoredJson_(raw) {
+  const text = String(raw == null ? "" : raw).trim(); // 空白字串視為沒有內容。
+  if (!text) return null; // 沒有 JSON 就不解析。
+  try {
+    const parsed = JSON.parse(text); // 嘗試讀回當初寫入的物件。
+    // 只接受一般物件，避免把陣列或純量當成報告資料。
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed; // 回傳可繼續檢查的物件。
+  } catch (err) {
+    return null; // 解析失敗視為找不到可用資料。
+  }
+}
+
+/**
  * 判斷是否啟用強化思考。
  * 只有嚴格的布林 true 才生效，字串、數字或其他值都視為未勾選。
  * @param {*} value 前端傳來的值

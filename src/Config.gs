@@ -240,6 +240,9 @@ var SESSION_BUSY_ERROR_ = "此階段正在分析中，請稍候";
 /** 找不到 Session 時回給前端的訊息。 */
 var SESSION_MISSING_ERROR_ = "找不到對應的作答階段，請重新開始";
 
+/** 回顧找不到、未完成、過期或格式不合格時，回給前端的固定訊息。 */
+var SESSION_REVIEW_MISSING_ERROR_ = "找不到可回顧的報告，請確認 SessionId 或重新開始";
+
 /** 等待指令碼鎖的最長毫秒數。 */
 var LOCK_WAIT_MS_ = 10000;
 

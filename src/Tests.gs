@@ -93,6 +93,15 @@ function runEditorChecks() {
 }
 
 /**
+ * 編輯器專用：先跑完一筆 B 類型分析，再用 SessionId 查回報告。
+ * @return {Object} 回顧讀回的報告
+ */
+function runTestGetDecisionReport() {
+  assertEditorOnly_("runTestGetDecisionReport"); // 確認這次執行來自編輯器。
+  return testGetDecisionReport_(); // 執行回顧測試。
+}
+
+/**
  * 每日時間觸發與編輯器手動清理的公開入口。
  * 未完成列保留 3 天，完成列保留 30 天。
  * @return {Object} 刪除統計
@@ -435,6 +444,11 @@ function testUnitChecks_() {
   assertThrows_(function () { routeFrameworks_("constructor"); }, SAFE_INPUT_ERROR_, "內建屬性不可路由");
   assertThrows_(function () { normalizeProfile_(null); }, SAFE_INPUT_ERROR_, "空 profile");
   assertThrows_(function () { throw new Error("請勿外洩的內部錯誤"); }, SAFE_AI_ERROR_, "內部錯誤不外洩");
+  assertEqual_(parseStoredJson_("{"), null, "壞掉的 JSON 不當成物件");
+  assertEqual_(parseStoredJson_("[]"), null, "陣列不當成報告物件");
+  assertEqual_(parseStoredJson_("{\"ok\":true}").ok, true, "合法 JSON 物件可讀回");
+  assertThrows_(function () { getDecisionReport_("not-a-uuid"); }, SESSION_REVIEW_MISSING_ERROR_, "非法 UUID 不能回顧");
+  testReviewSheetChecks_(); // 未完成、完成後可讀回、過期不可讀。
 
   // 選單清洗。
   const fw = TEST_CASES_.B.frameworks;
@@ -874,6 +888,115 @@ function testFullFlow_(key) {
   assert_(hasResponse_(guided.sessionId), key + " Responses 已寫入");
   assertThrows_(function () { submitAndAnalyze_(guided.sessionId, c.profile, answers); }, SESSION_DONE_ERROR_, key + " 拒絕重送");
 
+  // 完成後應能用同一組 SessionId 讀回報告與矩陣。
+  const reviewed = getDecisionReport_(guided.sessionId);
+  assertEqual_(reviewed.sessionId, guided.sessionId, key + " 回顧識別碼");
+  assertEqual_(reviewed.frameworksUsed, c.frameworks, key + " 回顧框架");
+  assertEqual_(reviewed.reversibility, c.reversibility, key + " 回顧門型");
+  assert_(reviewed.report && reviewed.report.headline, key + " 回顧含報告");
+  assert_(Array.isArray(reviewed.questions) && reviewed.questions.length, key + " 回顧含題目");
+  assert_(reviewed.answers && typeof reviewed.answers === "object", key + " 回顧含填答");
+  if (key === "B") {
+    assertEqual_([reviewed.matrixScores.totalA, reviewed.matrixScores.totalB, reviewed.matrixScores.winner], [36, 45, "B"], "B 回顧矩陣");
+  } else {
+    assertEqual_(reviewed.matrixScores, null, key + " 回顧不應有矩陣");
+  }
+
   Logger.log(key + " 類型完整流程檢查通過");
   return result;
+}
+
+/**
+ * 私有測試：跑完 B 類型分析後再查回報告。
+ * @return {Object} 回顧讀回的報告
+ */
+function testGetDecisionReport_() {
+  const result = testFullFlow_("B"); // 先完成一筆 B 類型分析。
+  const reviewed = getDecisionReport_(result.sessionId); // 再用回傳的識別碼回顧。
+  assertEqual_(reviewed.sessionId, result.sessionId, "編輯器回顧識別碼");
+  assert_(reviewed.report && reviewed.report.headline, "編輯器回顧含報告");
+  assertEqual_([reviewed.matrixScores.totalA, reviewed.matrixScores.totalB, reviewed.matrixScores.winner], [36, 45, "B"], "編輯器回顧矩陣");
+  Logger.log("回顧測試通過");
+  return reviewed;
+}
+
+/**
+ * 私有測試：不呼叫 Gemini 的回顧讀寫檢查。
+ * 寫入未完成、完成與過期測試列，核對後刪除這些測試資料。
+ */
+function testReviewSheetChecks_() {
+  ensureSheetsReady_(); // 確認工作表存在。
+  const openId = Utilities.getUuid(); // 未完成 Session。
+  const doneId = Utilities.getUuid(); // 剛完成且可回顧。
+  const expiredId = Utilities.getUuid(); // 完成但已超過 30 天。
+  const leftoverIds = [openId, doneId, expiredId]; // 測試結束後要清掉。
+  const now = new Date(); // 目前時間。
+  const expiredAt = new Date(now.getTime() - 31 * RETENTION_DAY_MS_); // 滿 31 天。
+
+  try {
+    appendSessionRow_({
+      sessionId: openId,
+      createdAt: now,
+      stage: "CLASSIFIED",
+      decisionType: "AB_DILEMMA",
+      profileJson: JSON.stringify(TEST_CASES_.B.profile),
+      dynamicQuestionsJson: JSON.stringify(sampleRawMenu_()),
+    });
+    assertThrows_(function () { getDecisionReport_(openId); }, SESSION_REVIEW_MISSING_ERROR_, "未完成 Session 不能回顧");
+
+    writeCompletedReviewFixture_(doneId, now); // 寫入可回顧的完成列。
+    const reviewed = getDecisionReport_(doneId); // 讀回完成報告。
+    assertEqual_(reviewed.sessionId, doneId, "完成後可讀回識別碼");
+    assert_(reviewed.report && reviewed.report.headline, "完成後可讀回報告");
+    assertEqual_([reviewed.matrixScores.totalA, reviewed.matrixScores.totalB, reviewed.matrixScores.winner], [36, 45, "B"], "完成後可讀回矩陣");
+    assert_(reviewed.questions.length > 0, "完成後可讀回題目");
+    assertEqual_(reviewed.answers.y, 4, "完成後可讀回量表填答");
+
+    writeCompletedReviewFixture_(expiredId, expiredAt); // 寫入過期完成列。
+    assertThrows_(function () { getDecisionReport_(expiredId); }, SESSION_REVIEW_MISSING_ERROR_, "超過 30 天不能回顧");
+  } finally {
+    const idSet = {}; // 本次測試列。
+    leftoverIds.forEach(function (sessionId) { idSet[sessionId] = true; });
+    deleteRowsBySessionIds_(getSheet_("Responses"), idSet); // 先刪報告。
+    deleteRowsBySessionIds_(getSheet_("Sessions"), idSet); // 再刪 Session。
+  }
+}
+
+/**
+ * 寫入一筆可供回顧的完成測試列。
+ * @param {string} sessionId 測試識別碼
+ * @param {Date} completedAt 完成時間
+ */
+function writeCompletedReviewFixture_(sessionId, completedAt) {
+  const matrix = computeWeightedMatrix_(normalizeMatrix_(sampleMatrix_())); // 固定矩陣分數。
+  appendSessionRow_({
+    sessionId: sessionId,
+    createdAt: completedAt,
+    stage: "COMPLETED",
+    decisionType: "AB_DILEMMA",
+    profileJson: JSON.stringify(TEST_CASES_.B.profile),
+    dynamicQuestionsJson: JSON.stringify(sampleRawMenu_()),
+  });
+  appendResponseRow_({
+    sessionId: sessionId,
+    completedAt: completedAt,
+    frameworksUsed: "加權決策矩陣,TOWS",
+    matrixScoresJson: JSON.stringify(matrix),
+    answersJson: JSON.stringify({
+      responses: { x: "甲", y: 4 },
+      matrix: sampleMatrix_(),
+    }),
+    reportJson: JSON.stringify({
+      headline: "先用可回頭的方式驗證轉職假設",
+      summary: "這是回顧測試用的摘要，不含真實個資。",
+      reversibilityAdvice: { doorType: "ONE_WAY", comment: "這次決定較難完全回到原點。" },
+      frameworkInsights: [
+        { framework: "加權決策矩陣", insight: "轉職選項在成長性較高。" },
+        { framework: "TOWS", insight: "可把既有技能接到新產業需求。" },
+      ],
+      blindSpots: ["可能低估轉換期的收入空窗。"],
+      alternativeOptions: ["先兼職驗證新產業，再決定是否轉職。"],
+      actionPlanMVA: ["列出三項可轉移技能。", "約談一位轉職成功的人。", "設定兩週試水溫期限。"],
+    }),
+  });
 }

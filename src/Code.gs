@@ -1,6 +1,6 @@
 /**
  * ChoiceLens 後端主程式。
- * 公開給 Web App 的入口只有 doGet、generateGuidedMenu、submitAndAnalyze。
+ * 公開給 Web App 的入口只有 doGet、generateGuidedMenu、submitAndAnalyze、getDecisionReport。
  * 名稱以底線結尾的函式是私有函式：不會出現在編輯器下拉選單，也不能被 google.script.run 呼叫。
  * 常數在 Config.gs，提示詞在 Prompts.gs，試算表在 Sheets.gs，Gemini 在 Gemini.gs，驗證在 Validation.gs。
  * 編輯器驗收請先開啟 Tests.gs，再跑以 run 開頭的公開入口，例如 runSetupSpreadsheet、runEditorChecks。
@@ -10,11 +10,17 @@
 /**
  * Web App 進入點。
  * 以樣板輸出 Index.html，讓頁面能引入樣式與腳本片段。
+ * 查詢字串只會帶上通過 UUID 檢查的 sessionId，非法值直接忽略。
+ * @param {Object=} e GAS 傳入的請求物件，含 parameter.sessionId
  * @return {HtmlOutput} 前端頁面
  */
-function doGet() {
-  // 用樣板引擎處理 Index.html 裡的引入標記。
-  return HtmlService.createTemplateFromFile("Index")
+function doGet(e) {
+  const template = HtmlService.createTemplateFromFile("Index"); // 用樣板引擎處理 Index.html。
+  const rawId = e && e.parameter && e.parameter.sessionId ? String(e.parameter.sessionId).trim() : ""; // 讀取回顧參數。
+  template.initialSessionIdJson = JSON.stringify(isUuid_(rawId) ? rawId : ""); // 非法 UUID 不傳給前端。
+  // 回顧連結需要 Web App 網址；編輯器預覽時可能拿不到，前端會再自行組裝。
+  template.webAppUrlJson = JSON.stringify(ScriptApp.getService().getUrl() || "");
+  return template
     // 執行樣板，組成完整 HTML。
     .evaluate()
     // 設定瀏覽器分頁標題。
@@ -184,10 +190,13 @@ function submitAndAnalyze_(sessionId, profile, answers, deepThinking) {
 
     // 回傳前端渲染報告所需資料。
     return {
+      sessionId: safeSessionId, // 這次作答的識別碼，結果頁用來顯示回顧連結。
       frameworksUsed: job.frameworks, // 實際套用的框架。
       matrixScores: job.matrixScores, // 加權矩陣結果；非 B 類型為 null。
       reversibility: job.reversibility, // 系統判定門型。
       report: report, // 清洗後的分析報告。
+      questions: job.menu.questions, // 量表圖重繪需要的題目。
+      answers: job.answers.responses, // 使用者當時的引導題填答。
     };
   } finally {
     // 只清除自己的標記；清除失敗也不蓋掉原本的結果，標記到期會自動消失。
@@ -197,4 +206,84 @@ function submitAndAnalyze_(sessionId, profile, answers, deepThinking) {
       Logger.log("清除處理中標記失敗：" + err);
     }
   }
+}
+
+/**
+ * 用 SessionId 讀回已完成的分析報告。
+ * 這是 Web App 可呼叫的公開 API。
+ * @param {string} sessionId 要回顧的識別碼
+ * @return {Object} 與分析結果相容的報告，並附上 questions 與 answers
+ */
+function getDecisionReport(sessionId) {
+  try {
+    assertRateLimit_(); // 查詢也做速率限制，降低被大量猜測 SessionId 的風險。
+    return getDecisionReport_(sessionId); // 交給內部實作處理。
+  } catch (err) {
+    throw publicError_(err); // 對外只丟出可公開的錯誤訊息。
+  }
+}
+
+/**
+ * 讀回已完成報告的內部實作。
+ * 找不到、未完成、過期或資料格式不合格，都回同一則公開訊息。
+ * @param {string} sessionId 要回顧的識別碼
+ * @return {Object} 與分析結果相容的報告，並附上 questions 與 answers
+ */
+function getDecisionReport_(sessionId) {
+  const safeSessionId = String(sessionId || "").trim(); // 清掉 SessionId 前後空白。
+  // 格式錯誤與找不到使用同一則訊息，避免透露哪些 ID 存在。
+  if (!isUuid_(safeSessionId)) throw inputError_(SESSION_REVIEW_MISSING_ERROR_);
+  ensureSheetsReady_(); // 輸入合格後才確認工作表可用。
+
+  const session = findSession_(safeSessionId); // 讀取入口分類紀錄。
+  const response = findResponse_(safeSessionId); // 讀取分析報告紀錄。
+  // 沒有 Session 或報告，都視為無法回顧。
+  if (!session || !response) throw inputError_(SESSION_REVIEW_MISSING_ERROR_);
+  // 未完成且 Responses 也沒報告的列走不到這裡；有報告就視為已完成。
+
+  const completedAt = parseSheetTime_(response.completedAt) || parseSheetTime_(session.createdAt); // 優先用完成時間。
+  // 時間無法判斷時不回傳報告，避免把無法確認期限的資料送出。
+  if (!completedAt) throw inputError_(SESSION_REVIEW_MISSING_ERROR_);
+  // 超過 30 天保留期即使清理尚未執行，也不再提供回顧。
+  if (isRetentionExpired_(completedAt, new Date(), COMPLETED_RETENTION_DAYS_)) {
+    throw inputError_(SESSION_REVIEW_MISSING_ERROR_);
+  }
+
+  const menu = parseStoredJson_(session.dynamicQuestionsJson); // 讀回當初的引導題。
+  const answers = parseStoredJson_(response.answersJson); // 讀回當時填答。
+  const report = parseStoredJson_(response.reportJson); // 讀回清洗後的報告。
+  const matrixRaw = String(response.matrixScoresJson || "").trim(); // 矩陣分數可能留空。
+  const matrixScores = matrixRaw ? parseStoredJson_(matrixRaw) : null; // 有內容才解析。
+
+  // 任一欄位無法還原就視為找不到，不把試算表原文送出。
+  if (!menu || !Array.isArray(menu.questions) || !menu.questions.length) {
+    throw inputError_(SESSION_REVIEW_MISSING_ERROR_);
+  }
+  if (!answers || !answers.responses || typeof answers.responses !== "object") {
+    throw inputError_(SESSION_REVIEW_MISSING_ERROR_);
+  }
+  if (!report || !report.headline || !report.summary) {
+    throw inputError_(SESSION_REVIEW_MISSING_ERROR_);
+  }
+  // 有矩陣 JSON 卻解析失敗時，同樣拒絕回顧。
+  if (matrixRaw && !matrixScores) throw inputError_(SESSION_REVIEW_MISSING_ERROR_);
+
+  const storedProfile = parseStoredJson_(session.profileJson) || {}; // 門型以當時保存的入口資料為準。
+  let frameworks; // 路由出的框架清單。
+  try {
+    frameworks = routeFrameworks_(session.decisionType); // 框架仍由系統路由決定，不採信報告自行列出的名稱。
+  } catch (err) {
+    throw inputError_(SESSION_REVIEW_MISSING_ERROR_); // 儲存的類型不合格也當成找不到。
+  }
+  const reversibility = resolveReversibility_(storedProfile.reversibility); // 重新套用門型規則。
+
+  return {
+    sessionId: safeSessionId, // 這次回顧的識別碼。
+    frameworksUsed: frameworks, // 實際套用的框架。
+    matrixScores: matrixScores, // 加權矩陣結果；非 B 類型為 null。
+    reversibility: reversibility, // 系統判定門型。
+    report: report, // 當時保存的分析報告。
+    questions: menu.questions, // 量表圖重繪需要的題目。
+    answers: answers.responses, // 使用者當時的引導題填答。
+  };
 }

@@ -193,6 +193,25 @@
 
   .row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 
+  /* 首頁回顧區塊，與新評估表單分開。 */
+  .review-box {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+
+  .review-box h3 { margin: 0 0 8px; }
+
+  /* SessionId 與回顧連結可換行，避免長字串撐破版面。 */
+  .session-id, .review-link {
+    margin: 0 0 8px;
+    word-break: break-all;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.95rem;
+  }
+
+  .review-card .lede { margin-bottom: 8px; }
+
   /* 報告卡片。 */
   .card { padding: 16px; margin: 12px 0; box-shadow: none; }
   .summary { white-space: pre-wrap; }
