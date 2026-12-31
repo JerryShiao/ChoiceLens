@@ -66,39 +66,49 @@
         <!-- 選擇決策狀態後，顯示該類型會套用的框架。 -->
         <div id="profileFrameworks" class="framework-grid"></div>
         <!-- 困境領域。 -->
-        <fieldset>
-          <!-- 欄位名稱。 -->
-          <legend>困境領域</legend>
+        <fieldset id="fieldDomain">
+          <!-- 欄位名稱；星號表示必填。 -->
+          <legend>困境領域<span class="required-mark" aria-hidden="true">*</span></legend>
           <!-- 選項由腳本依白名單產生。 -->
           <div id="domainOptions" class="choice-grid"></div>
+          <!-- 未選時顯示的紅字說明。 -->
+          <p class="field-error hidden"></p>
         </fieldset>
         <!-- 只有選擇「其他」時顯示。 -->
         <label id="domainOtherWrap" class="field hidden">
-          <!-- 補充說明標籤。 -->
-          <span>請簡述其他困境領域</span>
+          <!-- 補充說明標籤；星號表示必填。 -->
+          <span>請簡述其他困境領域<span class="required-mark" aria-hidden="true">*</span></span>
           <!-- 短文字輸入，長度上限與後端一致。 -->
-          <input id="domainOther" type="text" maxlength="80" autocomplete="off">
+          <input id="domainOther" type="text" maxlength="80" autocomplete="off" aria-required="true">
+          <!-- 未填時顯示的紅字說明。 -->
+          <p class="field-error hidden"></p>
         </label>
         <!-- 決策狀態。 -->
-        <fieldset>
-          <!-- 欄位名稱。 -->
-          <legend>目前決策狀態</legend>
+        <fieldset id="fieldState">
+          <!-- 欄位名稱；星號表示必填。 -->
+          <legend>目前決策狀態<span class="required-mark" aria-hidden="true">*</span></legend>
           <!-- 選項由腳本產生。 -->
           <div id="stateOptions" class="stack"></div>
+          <!-- 未選時顯示的紅字說明。 -->
+          <p class="field-error hidden"></p>
         </fieldset>
         <!-- 不可逆程度。 -->
-        <fieldset>
-          <!-- 欄位名稱。 -->
-          <legend>這個決定有多難回頭</legend>
+        <fieldset id="fieldDoor">
+          <!-- 欄位名稱；星號表示必填。 -->
+          <legend>這個決定有多難回頭<span class="required-mark" aria-hidden="true">*</span></legend>
           <!-- 選項由腳本產生。 -->
           <div id="doorOptions" class="stack"></div>
+          <!-- 未選時顯示的紅字說明。 -->
+          <p class="field-error hidden"></p>
         </fieldset>
         <!-- 核心兩難。 -->
-        <label class="field">
-          <!-- 欄位標籤。 -->
-          <span>用幾句話說明目前最卡住的地方</span>
+        <label id="fieldDilemma" class="field">
+          <!-- 欄位標籤；星號表示必填。 -->
+          <span>用幾句話說明目前最卡住的地方<span class="required-mark" aria-hidden="true">*</span></span>
           <!-- 至少 8 字、最多 500 字，與後端一致。 -->
-          <textarea id="coreDilemma" rows="4" maxlength="500"></textarea>
+          <textarea id="coreDilemma" rows="4" maxlength="500" aria-required="true"></textarea>
+          <!-- 未填或字數不足時顯示的紅字說明。 -->
+          <p class="field-error hidden"></p>
         </label>
         <!-- 送出階段 0。 -->
         <button id="btnMenu" type="button" class="primary">產生引導問題</button>
@@ -109,11 +119,13 @@
           <!-- 說明保留期限與輸入方式。 -->
           <p class="lede">貼上分析完成後顯示的 SessionId。報告完成後 30 天內可以再查回。</p>
           <!-- SessionId 輸入。 -->
-          <label class="field">
-            <!-- 欄位名稱。 -->
-            <span>SessionId</span>
+          <label id="fieldReview" class="field">
+            <!-- 欄位名稱；星號表示查詢時必填。 -->
+            <span>SessionId<span class="required-mark" aria-hidden="true">*</span></span>
             <!-- 只接受 UUID 格式的識別碼。 -->
-            <input id="reviewSessionId" type="text" maxlength="36" autocomplete="off" spellcheck="false">
+            <input id="reviewSessionId" type="text" maxlength="36" autocomplete="off" spellcheck="false" aria-required="true">
+            <!-- 未填或格式不合格時顯示的紅字說明。 -->
+            <p class="field-error hidden"></p>
           </label>
           <!-- 送出查詢。 -->
           <button id="btnReview" type="button">查詢先前報告</button>
@@ -141,14 +153,18 @@
           <!-- 兩個選項名稱。 -->
           <div class="two-col">
             <!-- 選項 A。 -->
-            <label class="field">
-              <span>選項 A</span>
-              <input id="optionA" type="text" maxlength="80" autocomplete="off">
+            <label id="fieldOptionA" class="field">
+              <span>選項 A<span class="required-mark" aria-hidden="true">*</span></span>
+              <input id="optionA" type="text" maxlength="80" autocomplete="off" aria-required="true">
+              <!-- 未填時顯示的紅字說明。 -->
+              <p class="field-error hidden"></p>
             </label>
             <!-- 選項 B。 -->
-            <label class="field">
-              <span>選項 B</span>
-              <input id="optionB" type="text" maxlength="80" autocomplete="off">
+            <label id="fieldOptionB" class="field">
+              <span>選項 B<span class="required-mark" aria-hidden="true">*</span></span>
+              <input id="optionB" type="text" maxlength="80" autocomplete="off" aria-required="true">
+              <!-- 未填時顯示的紅字說明。 -->
+              <p class="field-error hidden"></p>
             </label>
           </div>
           <!-- 評估維度列，由腳本產生。 -->

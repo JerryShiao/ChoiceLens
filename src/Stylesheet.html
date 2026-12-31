@@ -116,6 +116,38 @@
     font-weight: 650;
   }
 
+  /* 必填星號維持行內，避免被標籤的區塊樣式擠到下一行。 */
+  .required-mark,
+  legend .required-mark,
+  .field span .required-mark,
+  h3 .required-mark {
+    display: inline;
+    margin: 0 0 0 4px;
+    color: var(--danger);
+    font-weight: 700;
+  }
+
+  /* 驗證失敗時的紅框。提高權重，避免一般輸入框樣式蓋掉紅框。 */
+  input[type="text"].field-invalid,
+  textarea.field-invalid {
+    border-color: var(--danger);
+    box-shadow: 0 0 0 1px var(--danger);
+  }
+
+  fieldset.field-invalid, .question.field-invalid, .criterion.field-invalid {
+    border: 1px solid var(--danger);
+    border-radius: 14px;
+    padding: 12px;
+  }
+
+  /* 欄位旁的紅字說明。 */
+  .field-error {
+    margin: 8px 0 0;
+    color: var(--danger);
+    font-size: 0.92rem;
+    font-weight: 500;
+  }
+
   .field { display: block; margin-bottom: 16px; }
 
   input[type="text"], textarea {
@@ -341,4 +373,7 @@
     h1 { font-size: 1.6rem; }
     .choice-grid, .two-col, .steps { grid-template-columns: 1fr; }
   }
+
+  /* 放在最後，避免 .field 等後寫的 display 蓋掉隱藏。 */
+  .hidden { display: none; }
 </style>

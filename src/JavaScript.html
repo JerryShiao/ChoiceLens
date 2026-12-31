@@ -96,6 +96,85 @@
   }
 
   /**
+   * 建立必填星號，文字固定為 *，不插入後端字串。
+   * @return {HTMLElement} 星號元素
+   */
+  function requiredMark() {
+    var mark = document.createElement("span");
+    mark.className = "required-mark";
+    mark.setAttribute("aria-hidden", "true");
+    setText(mark, "*");
+    return mark;
+  }
+
+  /**
+   * 清掉單一欄位的紅框與紅字。
+   * @param {HTMLElement} wrap 欄位容器
+   */
+  function clearFieldError(wrap) {
+    if (!wrap) return;
+    wrap.classList.remove("field-invalid");
+    wrap.classList.remove("has-field-error");
+    var nodes = wrap.querySelectorAll(".field-invalid");
+    for (var i = 0; i < nodes.length; i++) nodes[i].classList.remove("field-invalid");
+    var error = wrap.querySelector(".field-error");
+    if (!error) return;
+    setText(error, "");
+    error.classList.add("hidden");
+  }
+
+  /**
+   * 清掉畫面上全部欄位錯誤提示。
+   */
+  function clearAllFieldErrors() {
+    var wraps = document.querySelectorAll(".field-invalid, .has-field-error");
+    for (var i = 0; i < wraps.length; i++) clearFieldError(wraps[i]);
+    var leftovers = document.querySelectorAll(".field-error");
+    for (var j = 0; j < leftovers.length; j++) {
+      setText(leftovers[j], "");
+      leftovers[j].classList.add("hidden");
+    }
+    var invalids = document.querySelectorAll(".field-invalid");
+    for (var k = 0; k < invalids.length; k++) invalids[k].classList.remove("field-invalid");
+  }
+
+  /**
+   * 在欄位上顯示紅框與紅字說明。
+   * @param {Object} item wrap、control、focus、message
+   */
+  function showFieldError(item) {
+    var wrap = item.wrap;
+    wrap.classList.add("has-field-error");
+    // 單選組與題目卡片把紅框加在容器；文字欄位加在輸入框本身。
+    if (item.borderOnWrap) wrap.classList.add("field-invalid");
+    if (item.control) item.control.classList.add("field-invalid");
+    var error = wrap.querySelector(".field-error");
+    if (!error) {
+      error = document.createElement("p");
+      error.className = "field-error";
+      wrap.appendChild(error);
+    }
+    error.classList.remove("hidden");
+    setText(error, item.message);
+  }
+
+  /**
+   * 顯示全部欄位錯誤，並把第一個異常欄位置中捲到畫面中央。
+   * @param {Object[]} errors 不合格欄位
+   * @return {boolean} 是否有錯誤
+   */
+  function presentFieldErrors(errors) {
+    clearAllFieldErrors();
+    if (!errors.length) return false;
+    errors.forEach(showFieldError);
+    setStatus("請完成標示為必填的欄位。", true);
+    var first = errors[0];
+    first.wrap.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (first.focus && typeof first.focus.focus === "function") first.focus.focus();
+    return true;
+  }
+
+  /**
    * 更新狀態列。
    * @param {string} message 狀態文字
    * @param {boolean=} isError 是否為錯誤
@@ -376,14 +455,57 @@
    * @param {Object} profile 表單資料
    * @return {string} 錯誤訊息；通過時回傳空字串
    */
-  function validateProfile(profile) {
-    if (DOMAINS.indexOf(profile.domain) === -1) return "請選擇有效的困境領域";
-    if (profile.domain === "其他" && !profile.domainOther) return "請簡述其他困境領域";
-    if (!profile.decisionState) return "請選擇目前決策狀態";
-    if (!profile.reversibility) return "請選擇決定的不可逆程度";
-    if (profile.coreDilemma.length < 8) return "請用至少 8 個字簡述目前的兩難情境";
-    if (profile.coreDilemma.length > 500 || profile.domainOther.length > 80) return "輸入資料不完整或格式不正確，請檢查後再試";
-    return "";
+  function collectProfileErrors(profile) {
+    var errors = [];
+    if (DOMAINS.indexOf(profile.domain) === -1) {
+      errors.push({
+        wrap: $("fieldDomain"),
+        borderOnWrap: true,
+        focus: document.querySelector('#fieldDomain input[name="domain"]'),
+        message: "請選擇困境領域"
+      });
+    }
+    if (profile.domain === "其他" && !profile.domainOther) {
+      errors.push({
+        wrap: $("domainOtherWrap"),
+        control: $("domainOther"),
+        focus: $("domainOther"),
+        message: "請簡述其他困境領域"
+      });
+    }
+    if (!profile.decisionState) {
+      errors.push({
+        wrap: $("fieldState"),
+        borderOnWrap: true,
+        focus: document.querySelector('#fieldState input[name="decisionState"]'),
+        message: "請選擇目前決策狀態"
+      });
+    }
+    if (!profile.reversibility) {
+      errors.push({
+        wrap: $("fieldDoor"),
+        borderOnWrap: true,
+        focus: document.querySelector('#fieldDoor input[name="reversibility"]'),
+        message: "請選擇決定的不可逆程度"
+      });
+    }
+    if (profile.coreDilemma.length < 8) {
+      errors.push({
+        wrap: $("fieldDilemma"),
+        control: $("coreDilemma"),
+        focus: $("coreDilemma"),
+        message: "請用至少 8 個字簡述目前的兩難情境"
+      });
+    }
+    if (profile.coreDilemma.length > 500 || profile.domainOther.length > 80) {
+      errors.push({
+        wrap: profile.domainOther.length > 80 ? $("domainOtherWrap") : $("fieldDilemma"),
+        control: profile.domainOther.length > 80 ? $("domainOther") : $("coreDilemma"),
+        focus: profile.domainOther.length > 80 ? $("domainOther") : $("coreDilemma"),
+        message: "輸入資料不完整或格式不正確，請檢查後再試"
+      });
+    }
+    return errors;
   }
 
   /**
@@ -422,8 +544,10 @@
   function renderQuestion(question, index) {
     var card = document.createElement("article");
     card.className = "question";
+    card.setAttribute("data-question-id", question.id);
     var title = document.createElement("h3");
     setText(title, (index + 1) + ". " + question.question);
+    title.appendChild(requiredMark());
     card.appendChild(title);
     if (question.reasonHint) {
       var hint = document.createElement("p");
@@ -438,6 +562,7 @@
         input.checked = state.answers[question.id] === option;
         input.addEventListener("change", function () {
           state.answers[question.id] = option;
+          clearFieldError(card);
           saveDraft();
         });
         card.appendChild(label);
@@ -454,6 +579,7 @@
         scoreInput.checked = Number(state.answers[question.id]) === score;
         scoreInput.addEventListener("change", function (event) {
           state.answers[question.id] = Number(event.target.value);
+          clearFieldError(card);
           saveDraft();
         });
         scoreLabel.appendChild(scoreInput);
@@ -468,10 +594,14 @@
       area.value = state.answers[question.id] || "";
       area.addEventListener("input", function () {
         state.answers[question.id] = area.value;
+        if (String(area.value || "").trim()) clearFieldError(card);
         saveDraft();
       });
       card.appendChild(area);
     }
+    var error = document.createElement("p");
+    error.className = "field-error hidden";
+    card.appendChild(error);
     return card;
   }
 
@@ -499,16 +629,29 @@
   function renderCriterion(criterion, index) {
     var card = document.createElement("div");
     card.className = "criterion";
+    card.setAttribute("data-criterion-index", String(index));
+    var nameLabel = document.createElement("label");
+    nameLabel.className = "field criterion-name";
+    var caption = document.createElement("span");
+    setText(caption, "評估維度 " + (index + 1));
+    caption.appendChild(requiredMark());
     var name = document.createElement("input");
     name.type = "text";
     name.maxLength = 80;
     name.placeholder = "評估維度 " + (index + 1);
     name.value = criterion.name || "";
+    name.setAttribute("aria-required", "true");
     name.addEventListener("input", function () {
       state.matrix.criteria[index].name = name.value;
+      if (String(name.value || "").trim()) clearFieldError(nameLabel);
       saveDraft();
     });
-    card.appendChild(name);
+    var nameError = document.createElement("p");
+    nameError.className = "field-error hidden";
+    nameLabel.appendChild(caption);
+    nameLabel.appendChild(name);
+    nameLabel.appendChild(nameError);
+    card.appendChild(nameLabel);
     card.appendChild(sliderRow("權重", criterion.weight, function (value) {
       state.matrix.criteria[index].weight = value;
       saveDraft();
@@ -579,22 +722,64 @@
    * 檢查引導題與矩陣是否填完。
    * @return {string} 錯誤訊息；通過時回傳空字串
    */
-  function validateAnswers() {
+  function collectAnswerErrors() {
+    var errors = [];
     var questions = (state.session && state.session.menu && state.session.menu.questions) || [];
     for (var i = 0; i < questions.length; i++) {
       var question = questions[i];
       var value = state.answers[question.id];
-      if (value == null || String(value).trim() === "") return "請完成所有引導題後再送出";
-      if (question.type === "scale" && !(Number(value) >= 1 && Number(value) <= 5)) return "量表題請填 1 到 5 的整數";
+      var cards = document.querySelectorAll("#questionList .question");
+      var card = null;
+      for (var c = 0; c < cards.length; c++) {
+        if (cards[c].getAttribute("data-question-id") === String(question.id)) {
+          card = cards[c];
+          break;
+        }
+      }
+      if (!card) continue;
+      var unanswered = value == null || String(value).trim() === "";
+      var badScale = question.type === "scale" && !unanswered && !(Number(value) >= 1 && Number(value) <= 5);
+      if (!unanswered && !badScale) continue;
+      var focus = card.querySelector("input, textarea");
+      errors.push({
+        wrap: card,
+        borderOnWrap: question.type !== "short_text",
+        control: question.type === "short_text" ? card.querySelector("textarea") : null,
+        focus: focus,
+        message: badScale ? "量表題請填 1 到 5 的整數" : "請完成這一題"
+      });
     }
-    if (!isMatrixFlow()) return "";
+    if (!isMatrixFlow()) return errors;
     var matrix = readMatrix();
-    if (!matrix.optionA || !matrix.optionB) return "請填寫兩個具體選項名稱";
-    if (matrix.criteria.length < 3 || matrix.criteria.length > 5) return "評估維度需為 3 到 5 個";
-    for (var j = 0; j < matrix.criteria.length; j++) {
-      if (!matrix.criteria[j].name) return "請填寫每個評估維度的名稱";
+    if (!matrix.optionA) {
+      errors.push({
+        wrap: $("fieldOptionA"),
+        control: $("optionA"),
+        focus: $("optionA"),
+        message: "請填寫選項 A"
+      });
     }
-    return "";
+    if (!matrix.optionB) {
+      errors.push({
+        wrap: $("fieldOptionB"),
+        control: $("optionB"),
+        focus: $("optionB"),
+        message: "請填寫選項 B"
+      });
+    }
+    var labels = document.querySelectorAll("#criteriaList .criterion-name");
+    for (var j = 0; j < matrix.criteria.length; j++) {
+      if (matrix.criteria[j].name) continue;
+      var label = labels[j];
+      if (!label) continue;
+      errors.push({
+        wrap: label,
+        control: label.querySelector("input"),
+        focus: label.querySelector("input"),
+        message: "請填寫評估維度名稱"
+      });
+    }
+    return errors;
   }
 
   /**
@@ -625,11 +810,7 @@
    */
   function submitProfile() {
     var profile = readProfile();
-    var error = validateProfile(profile);
-    if (error) {
-      setStatus(error, true);
-      return;
-    }
+    if (presentFieldErrors(collectProfileErrors(profile))) return;
     state.profile = profile;
     saveDraft();
     callBackend("正在根據你的困境挑選最適合的決策框架…", {
@@ -650,11 +831,7 @@
    * 送出引導題與矩陣，產生報告。
    */
   function submitAnswers() {
-    var error = validateAnswers();
-    if (error) {
-      setStatus(error, true);
-      return;
-    }
+    if (presentFieldErrors(collectAnswerErrors())) return;
     var payload = { responses: state.answers };
     if (isMatrixFlow()) payload.matrix = readMatrix();
     // 只傳送布林值；後端也只接受嚴格的 true。
@@ -800,8 +977,22 @@
    */
   function reviewReport(sessionId) {
     var safeId = String(sessionId || "").trim();
+    if (!safeId) {
+      presentFieldErrors([{
+        wrap: $("fieldReview"),
+        control: $("reviewSessionId"),
+        focus: $("reviewSessionId"),
+        message: "請輸入 SessionId"
+      }]);
+      return;
+    }
     if (!isUuid(safeId)) {
-      setStatus("找不到可回顧的報告，請確認 SessionId 或重新開始", true);
+      presentFieldErrors([{
+        wrap: $("fieldReview"),
+        control: $("reviewSessionId"),
+        focus: $("reviewSessionId"),
+        message: "請輸入有效的 SessionId"
+      }]);
       return;
     }
     callBackend("正在讀取先前的報告…", {
@@ -1055,6 +1246,7 @@
     destroyCharts();
     fillProfileForm();
     $("reviewSessionId").value = "";
+    clearAllFieldErrors();
     showStage("profile");
     setStatus("請先完成目前的狀態分類。", false);
   }
@@ -1090,22 +1282,35 @@
       toggleDomainOther();
       renderProfileFrameworks();
       saveDraft();
+      if (event.target.name === "domain") {
+        clearFieldError($("fieldDomain"));
+        if (readRadio("domain") !== "其他") clearFieldError($("domainOtherWrap"));
+      }
+      if (event.target.name === "decisionState") clearFieldError($("fieldState"));
+      if (event.target.name === "reversibility") clearFieldError($("fieldDoor"));
     }
   });
   $("domainOther").addEventListener("input", function () {
     state.profile = readProfile();
+    if ($("domainOther").value.trim()) clearFieldError($("domainOtherWrap"));
     saveDraft();
   });
   $("coreDilemma").addEventListener("input", function () {
     state.profile = readProfile();
+    if ($("coreDilemma").value.trim().length >= 8) clearFieldError($("fieldDilemma"));
     saveDraft();
+  });
+  $("reviewSessionId").addEventListener("input", function () {
+    if ($("reviewSessionId").value.trim()) clearFieldError($("fieldReview"));
   });
   $("optionA").addEventListener("input", function () {
     state.matrix.optionA = $("optionA").value;
+    if ($("optionA").value.trim()) clearFieldError($("fieldOptionA"));
     saveDraft();
   });
   $("optionB").addEventListener("input", function () {
     state.matrix.optionB = $("optionB").value;
+    if ($("optionB").value.trim()) clearFieldError($("fieldOptionB"));
     saveDraft();
   });
   $("deepThinking").addEventListener("change", function () {
